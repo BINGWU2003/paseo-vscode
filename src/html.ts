@@ -2,7 +2,7 @@ function escape(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-export function renderHtml(html: string, base: string, source: string, config: { endpoint: string, folders: string[], windows: boolean }) {
+export function renderHtml(html: string, base: string, source: string, config: { endpoint: string, folders: string[], windows: boolean, channel?: string }) {
   const csp = [
     'default-src \'none\'',
     'base-uri \'none\'',

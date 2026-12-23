@@ -5,9 +5,9 @@ afterEach(() => {
   vi.resetModules()
 })
 
-function stubWebview() {
+function stubWebview(folders: string[] = [], windows = false) {
   const postMessage = vi.fn()
-  const config = { assetBase: 'https://resource/web', endpoint: '127.0.0.1:6789', folders: [], windows: false }
+  const config = { assetBase: 'https://resource/web', endpoint: '127.0.0.1:6789', folders, windows, channel: 'test' }
   const document = Object.assign(new EventTarget(), { querySelector: () => ({ content: JSON.stringify(config) }) })
   vi.stubGlobal('document', document)
   vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage }))
@@ -16,6 +16,39 @@ function stubWebview() {
   vi.stubGlobal('__PASEO_INITIAL_DAEMON_CONNECTION__', undefined)
   return postMessage
 }
+
+it('reports only unknown directories and handles manual selection and stale project requests', async () => {
+  const send = stubWebview(['D:/Repo/', 'D:/checkout', 'D:/tree', 'D:/new'], true)
+  vi.stubGlobal('window', new EventTarget())
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const project = { projectId: 'id', projectRootPath: 'd:\\repo', projectDisplayName: 'repo' }
+  const session = {
+    projects: new Map([['id', project]]),
+    workspaces: new Map([['w', { id: 'w', workspaceDirectory: 'd:/tree', projectRootPath: 'd:/checkout' }]]),
+  }
+  const open = vi.fn(async (folder: string) => ({ ok: true as const, project: { ...project, projectRootPath: folder } }))
+  const showProject = vi.fn()
+  const showWorkspace = vi.fn()
+  const stop = listenForProjects({ serverId: 'local', session: () => session, open, showProject, showWorkspace })
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'projectsReady', unmatched: ['D:/new'], hasWorkspace: true }))
+  function add(folder: string, automatic = false, channel = 'test') {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'addProject', serverId: 'local', channel, automatic, folder, navigate: true },
+    }))
+  }
+  add('D:/old', false, 'stale')
+  add('D:/Repo/', true)
+  add('D:/outside', true)
+  add('D:/tree')
+  add('D:/Repo/')
+  add('D:/manual')
+  await vi.waitFor(() => expect(showProject).toHaveBeenCalledTimes(2))
+  expect(showProject).toHaveBeenNthCalledWith(1, project)
+  expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('w')
+  expect(open).toHaveBeenCalledExactlyOnceWith('D:/manual')
+  stop()
+  expect(send).toHaveBeenLastCalledWith({ type: 'projectsOffline', channel: 'test', serverId: 'local' })
+})
 
 it('asks the host to open web links without launching other protocols', async () => {
   const postMessage = stubWebview()

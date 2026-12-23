@@ -1,4 +1,5 @@
 import type { ExtensionContext, Webview, WebviewPanel, WebviewView } from 'vscode'
+import type { AutoOpenWorkspace, ProjectTarget } from './projects'
 import type { InsertReferenceOptions, ReferenceItem } from './reference'
 import { randomUUID } from 'node:crypto'
 import process from 'node:process'
@@ -7,17 +8,25 @@ import { createBridge, discoverEndpoint } from './daemon'
 import { resolveEditorFile } from './editor'
 import { openExternal } from './external'
 import { renderHtml } from './html'
+import { createWorkspaceSync, hostFolder } from './projects'
 import { buildEditorReferences, buildFileUriReferences } from './reference'
-import { resolveInsertTarget } from './target'
+import { resolveInsertTarget, resolveViewTarget } from './target'
 
 const endpoint = () => discoverEndpoint(workspace.getConfiguration('paseo').get('endpoint', ''))
 const key = (address: string) => `paseo.password:${address}`
+const autoOpen = () => workspace.getConfiguration('paseo').get<AutoOpenWorkspace>('autoOpenWorkspace', 'prompt')
+const remoteAuthority = () => workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'vscode-remote')?.uri.authority
+function workspacePaths() {
+  const authority = remoteAuthority()
+  return (workspace.workspaceFolders ?? []).map(folder => hostFolder(folder.uri, authority)).filter((path): path is string => !!path)
+}
 
 interface ViewEntry {
   render: () => Promise<void>
   dispose: () => void
   visible: () => boolean
   composerReady: boolean
+  projects?: ProjectTarget
   failed: boolean
   insert: (items: ReferenceItem[]) => Promise<boolean>
 }
@@ -28,6 +37,8 @@ export function activate(context: ExtensionContext) {
   let panel: WebviewPanel | undefined
   let sidebar: Webview | undefined
   let active: Webview | undefined
+  const syncProjects = createWorkspaceSync(async folder =>
+    await window.showInformationMessage(`Add this workspace folder to Paseo? ${folder}`, 'Add', 'Skip') === 'Add')
 
   function attach(owner: WebviewPanel | WebviewView) {
     const view = owner.webview
@@ -37,6 +48,7 @@ export function activate(context: ExtensionContext) {
       active = view
     view.options = { enableScripts: true, localResourceRoots: [root] }
     let generation = 0
+    let channel: string | undefined
     let bridge: ReturnType<typeof createBridge> | undefined
     const pendingInserts = new Map<string, (inserted: boolean) => void>()
     const visibility = 'onDidChangeVisibility' in owner
@@ -72,6 +84,30 @@ export function activate(context: ExtensionContext) {
       },
     }
     const listener = view.onDidReceiveMessage(async (message) => {
+      if (message?.type === 'projectsReady' || message?.type === 'projectsOffline' || message?.type === 'projectError') {
+        if (!channel || message.channel !== channel || typeof message.serverId !== 'string')
+          return
+        const { serverId } = message
+        if (message.type === 'projectsReady' && Array.isArray(message.unmatched)) {
+          const id = channel
+          const target: ProjectTarget = {
+            channel: id,
+            serverId,
+            add: (folder, automatic, navigate) => view.postMessage({ type: 'addProject', channel: id, serverId, folder, automatic, navigate }),
+          }
+          entry.projects = target
+          const mode = autoOpen()
+          const folders = workspacePaths().filter(folder => message.unmatched.includes(folder))
+          await syncProjects(target, folders, message.hasWorkspace, mode, () => entry.projects === target && autoOpen() === mode)
+        }
+        else if (entry.projects?.serverId === serverId) {
+          if (message.type === 'projectsOffline')
+            entry.projects = undefined
+          else if (message.type === 'projectError')
+            void window.showErrorMessage(`Could not add ${message.folder} to Paseo. ${message.message}`)
+        }
+        return
+      }
       if (message?.type === 'composerReady') {
         if (typeof message.ready === 'boolean')
           entry.composerReady = message.ready
@@ -124,6 +160,8 @@ export function activate(context: ExtensionContext) {
     })
     const cleanup = () => {
       generation++
+      channel = undefined
+      entry.projects = undefined
       entry.composerReady = false
       entry.failed = false
       for (const finish of [...pendingInserts.values()])
@@ -143,9 +181,11 @@ export function activate(context: ExtensionContext) {
         ])
         if (generation !== current)
           return
+        channel = randomUUID()
         const config = {
+          channel,
           endpoint: address,
-          folders: workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [],
+          folders: workspacePaths(),
           windows: process.platform === 'win32',
         }
         const html = renderHtml(new TextDecoder().decode(bytes), view.asWebviewUri(root).toString(), view.cspSource, config)
@@ -203,6 +243,30 @@ export function activate(context: ExtensionContext) {
       webviewOptions: { retainContextWhenHidden: true },
     }),
     commands.registerCommand('paseo.open', open),
+    commands.registerCommand('paseo.addProject', async () => {
+      const view = await resolveViewTarget(views, sidebar, open, () => sidebar, entry => !!entry.projects)
+      const target = view && views.get(view)?.projects
+      if (!view || !target) {
+        void window.showInformationMessage('Wait for Paseo to connect and load projects, then try again.')
+        return
+      }
+      const [uri] = await window.showOpenDialog({
+        title: 'Add Project to Paseo',
+        openLabel: 'Add Project',
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+      }) ?? []
+      if (!uri)
+        return
+      const folder = hostFolder(uri, remoteAuthority())
+      if (!folder) {
+        void window.showWarningMessage('Select a folder on the Paseo workspace host.')
+        return
+      }
+      if (views.get(view)?.projects !== target || !await target.add(folder, false, true))
+        void window.showWarningMessage('The Paseo connection changed. Select the project again.')
+    }),
     commands.registerCommand('paseo.editor', () => {
       if (panel)
         return panel.reveal()
@@ -262,8 +326,15 @@ export function activate(context: ExtensionContext) {
     commands.registerCommand('paseo.setPassword', () => setPassword(false)),
     commands.registerCommand('paseo.clearPassword', () => setPassword(true)),
     workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('paseo.endpoint'))
+      if (event.affectsConfiguration('paseo.endpoint')) {
         void refresh()
+      }
+      else if (event.affectsConfiguration('paseo.autoOpenWorkspace')) {
+        for (const [view, { projects }] of views) {
+          if (projects)
+            void view.postMessage({ type: 'checkProjects', channel: projects.channel, serverId: projects.serverId })
+        }
+      }
     }),
     workspace.onDidChangeWorkspaceFolders(refresh),
   )

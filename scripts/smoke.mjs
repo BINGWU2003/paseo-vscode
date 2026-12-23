@@ -24,6 +24,7 @@ if (!exe)
 const temp = mkdtempSync(join(tmpdir(), 'paseo-extension-'))
 const home = join(temp, 'daemon')
 const project = join(temp, 'work')
+const workspace = join(temp, 'test.code-workspace')
 const endpoint = `127.0.0.1:${await freePort()}`
 const debug = `http://127.0.0.1:${await freePort()}`
 function cli(...args) {
@@ -38,6 +39,12 @@ let child
 let browser
 try {
   mkdirSync(project)
+  mkdirSync(join(temp, 'extra-project'))
+  const manual = join(temp, 'manual-project')
+  mkdirSync(manual)
+  mkdirSync(join(temp, 'profile', 'User'), { recursive: true })
+  writeFileSync(join(temp, 'profile', 'User', 'settings.json'), JSON.stringify({ 'files.simpleDialog.enable': true }))
+  writeFileSync(workspace, JSON.stringify({ folders: [{ path: 'work' }, { path: 'extra-project' }] }))
   mkdirSync(home)
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, daemon: { listen: endpoint, relay: { enabled: false } } }))
   cli('start', '--timeout', '60')
@@ -62,7 +69,7 @@ try {
     '--skip-welcome',
     '--skip-release-notes',
     `--remote-debugging-port=${new URL(debug).port}`,
-    project,
+    workspace,
   ], { env, windowsHide: true, stdio: 'ignore' })
   child.on('error', error => console.error(error.message))
   for (let i = 0; i < 120; i++) {
@@ -91,15 +98,8 @@ try {
   })
   page.on('pageerror', error => console.error(error.message.slice(0, 400)))
   await page.locator('.monaco-workbench').waitFor()
-  async function command(name) {
-    await page.keyboard.press('F1')
-    const input = page.locator('.quick-input-widget input').first()
-    await input.waitFor()
-    await input.fill(`>${name}`)
-    await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: name }).first().click()
-  }
-  await command('Paseo: Open Sidebar')
-  await command('Paseo: Open in Editor')
+  await page.locator('.activitybar [aria-label^="Paseo"]').first().click()
+  await page.locator('.sidebar .codicon-open-preview').first().click({ timeout: 12000 })
   const connected = new Set()
   for (let i = 0; i < 120; i++) {
     for (const frame of page.frames()) {
@@ -119,6 +119,43 @@ try {
   if (connected.size < 2)
     throw new Error('Expected the editor and sidebar to open the existing workspace')
   console.log('Both Paseo views opened the existing workspace.')
+  const prompt = page.locator('.notification-list-item').filter({ hasText: 'Add this workspace folder to Paseo?' })
+  await prompt.first().waitFor({ timeout: 10000 })
+  if (await prompt.count() !== 1 || !(await prompt.textContent()).includes('extra-project'))
+    throw new Error('Expected a single prompt for the unmatched workspace folder')
+  await prompt.getByRole('button', { name: 'Add', exact: true }).click()
+  for (let i = 0; i < 12; i++) {
+    const projects = execFileSync('paseo', ['project', 'ls', '--home', 'daemon', '--json'], {
+      cwd: temp,
+      shell: process.platform === 'win32',
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    if (projects.includes('extra-project'))
+      break
+    if (i === 11)
+      throw new Error('The daemon did not register the additional project')
+    await delay(500)
+  }
+  console.log('Added the unmatched folder to Paseo.')
+  if ([...connected].some(frame => !new URL(frame.url()).pathname.includes('/workspace/')))
+    throw new Error('Adding the second folder displaced an existing workspace')
+  await page.locator('.sidebar .codicon-new-folder').first().click({ timeout: 5000 })
+  const input = page.locator('.quick-input-widget input').first()
+  await input.fill(manual, { timeout: 5000 })
+  await delay(600)
+  await input.press('Enter')
+  await delay(600)
+  if (await input.isVisible())
+    await input.press('Enter')
+  for (let i = 0; i < 30; i++) {
+    if ([...connected].some(frame => new URL(frame.url()).searchParams.get('dir')?.includes('manual-project')))
+      break
+    if (i === 29)
+      throw new Error(`Manual project did not open: ${[...connected].map(frame => frame.url()).join(', ')}`)
+    await delay(300)
+  }
+  console.log('The native picker opened the new project in Paseo.')
   if (failures.length)
     throw new Error('Paseo failed to load a module or connect to the test daemon')
 }

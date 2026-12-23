@@ -1,14 +1,14 @@
-export interface InsertViewState {
+interface ViewState {
   visible: () => boolean
-  composerReady: boolean
   failed?: boolean
 }
 
-export async function resolveInsertTarget<T>(
-  views: ReadonlyMap<T, InsertViewState>,
+export async function resolveViewTarget<T, V extends ViewState>(
+  views: ReadonlyMap<T, V>,
   active: T | undefined,
   open: () => PromiseLike<unknown>,
   sidebar: () => T | undefined,
+  ready: (view: V) => boolean,
   timeoutMs = 10000,
 ) {
   let target = active && views.get(active)?.visible()
@@ -17,7 +17,7 @@ export async function resolveInsertTarget<T>(
   if (!target)
     await open()
 
-  // Focus can finish before VS Code attaches the sidebar or Paseo mounts its composer.
+  // Focus can finish before VS Code attaches the sidebar or Paseo is ready.
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     target ??= sidebar()
@@ -26,8 +26,18 @@ export async function resolveInsertTarget<T>(
       return
     if (state?.failed)
       return
-    if (state?.visible() && state.composerReady)
+    if (state?.visible() && ready(state))
       return target
     await new Promise(resolve => setTimeout(resolve, 50))
   }
+}
+
+export function resolveInsertTarget<T>(
+  views: ReadonlyMap<T, ViewState & { composerReady: boolean }>,
+  active: T | undefined,
+  open: () => PromiseLike<unknown>,
+  sidebar: () => T | undefined,
+  timeoutMs = 10000,
+) {
+  return resolveViewTarget(views, active, open, sidebar, view => view.composerReady, timeoutMs)
 }

@@ -17,6 +17,12 @@ paseo daemon start
 
 Select **Paseo** in the Activity Bar or run `Paseo: Open in Editor` from the Command Palette. If your daemon requires a password, run `Paseo: Set Daemon Password`. VS Code stores the password in SecretStorage for that address. Run `Paseo: Forget Daemon Password` to remove it.
 
+## Add a project
+
+Click the folder-plus icon in the Paseo sidebar title or run `Paseo: Add Project`. Pick a folder on the workspace host without changing the folders open in VS Code. Paseo opens a matching workspace if one exists. For a new project, it opens the New workspace screen with the project selected.
+
+When Paseo connects, it checks each VS Code workspace folder against registered projects, workspaces and worktrees. Set `paseo.autoOpenWorkspace` to `prompt` (default) to ask before adding unmatched folders, `always` to add them automatically, or `never` for manual additions only. Adding a project does not start an agent.
+
 ## Connections and workspaces
 
 The extension uses the first available address in this order.
