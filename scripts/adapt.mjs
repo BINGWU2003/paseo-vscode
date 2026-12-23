@@ -28,6 +28,10 @@ export function adapt(app) {
   patch('index.ts', [
     ['import "@expo/metro-runtime";', 'import "@expo/metro-runtime";\nimport "./src/vscode/bootstrap";'],
   ])
+  patch('src/utils/open-external-url.ts', [
+    ['import * as Linking', 'import { openExternal } from "@/vscode/bootstrap";\nimport * as Linking'],
+    ['window.open(url, "_blank", "noopener,noreferrer");', 'openExternal(url);'],
+  ])
   patch('src/screens/workspace/workspace-screen.tsx', [
     ['import { useWorkspaceFileActions }', 'import { openEditor } from "@/vscode/editor";\nimport { useWorkspaceFileActions }'],
     ['      openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),', '      openEditor(workspaceDirectory, location, () => openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),'],

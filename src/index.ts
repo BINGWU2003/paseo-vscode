@@ -3,6 +3,7 @@ import process from 'node:process'
 import { commands, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
 import { createBridge, discoverEndpoint } from './daemon'
 import { resolveEditorFile } from './editor'
+import { openExternal } from './external'
 import { renderHtml } from './html'
 
 const endpoint = () => discoverEndpoint(workspace.getConfiguration('paseo').get('endpoint', ''))
@@ -19,6 +20,10 @@ export function activate(context: ExtensionContext) {
     let generation = 0
     let bridge: ReturnType<typeof createBridge> | undefined
     const listener = view.onDidReceiveMessage(async (message) => {
+      if (message?.type === 'openExternal') {
+        await openExternal(message.url)
+        return
+      }
       if (message?.type !== 'openFile') {
         bridge?.receive(message)
         return
