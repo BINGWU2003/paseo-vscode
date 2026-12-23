@@ -1,6 +1,1 @@
-{
-  "recommendations": [
-    "amodio.tsl-problem-matcher",
-    "emeraldwalk.runonsave"
-  ]
-}
+{"recommendations": ["dbaeumer.vscode-eslint"]}

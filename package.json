@@ -1,78 +1,140 @@
 {
-  "publisher": "antfu",
-  "name": "ext-name",
-  "displayName": "ext-name",
-  "version": "0.0.0",
+  "publisher": "BINGWU2003",
+  "name": "paseo-vscode",
+  "displayName": "Paseo for VS Code",
+  "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@10.27.0",
-  "description": "",
-  "author": "Anthony Fu <anthonyfu117@hotmail.com>",
+  "description": "Use the Paseo web client with a workspace-local daemon in VS Code. Unofficial community extension.",
   "license": "MIT",
-  "funding": "https://github.com/sponsors/antfu",
-  "homepage": "https://github.com/antfu/ext-name#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/antfu/ext-name"
-  },
-  "bugs": {
-    "url": "https://github.com/antfu/ext-name/issues"
-  },
-  "sponsor": {
-    "url": "https://github.com/sponsors/antfu"
+    "url": "https://github.com/BINGWU2003/paseo-vscode"
   },
   "categories": [
-    "Other"
+    "AI",
+    "Chat"
   ],
   "main": "./dist/index.cjs",
   "icon": "res/icon.png",
   "files": [
     "LICENSE.md",
-    "dist/*",
-    "res/*"
+    "dist/**",
+    "res/icon.png",
+    "res/icon.svg"
   ],
   "engines": {
     "vscode": "^1.97.0"
   },
-  "activationEvents": [
-    "onStartupFinished"
+  "extensionKind": [
+    "workspace"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "activationEvents": [],
   "contributes": {
-    "commands": [],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "paseo",
+          "title": "Paseo",
+          "icon": "res/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "paseo": [
+        {
+          "id": "paseo.chat",
+          "name": "Paseo",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "paseo.open",
+        "category": "Paseo",
+        "title": "Open Sidebar"
+      },
+      {
+        "command": "paseo.editor",
+        "category": "Paseo",
+        "title": "Open in Editor",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "paseo.refresh",
+        "category": "Paseo",
+        "title": "Reconnect",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "paseo.setPassword",
+        "category": "Paseo",
+        "title": "Set Daemon Password"
+      },
+      {
+        "command": "paseo.clearPassword",
+        "category": "Paseo",
+        "title": "Forget Daemon Password"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "paseo.refresh",
+          "when": "view == paseo.chat",
+          "group": "navigation"
+        },
+        {
+          "command": "paseo.editor",
+          "when": "view == paseo.chat",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
-      "type": "object",
-      "title": "ext-name",
-      "properties": {}
+      "title": "Paseo",
+      "properties": {
+        "paseo.endpoint": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Paseo TCP endpoint on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read the daemon configuration."
+        }
+      }
     }
   },
   "scripts": {
-    "build": "tsdown src/index.ts --external vscode",
-    "dev": "nr build --watch --sourcemap",
-    "prepare": "nr update",
-    "update": "vscode-ext-gen --output src/generated/meta.ts",
-    "lint": "eslint .",
-    "test": "vitest",
+    "upstream:check": "node scripts/upstream.mjs check",
+    "upstream:update": "node scripts/upstream.mjs update",
+    "build:web": "node scripts/build-web.mjs",
+    "build:host": "tsdown",
+    "build": "pnpm build:host && pnpm build:web",
+    "dev": "tsdown --watch --sourcemap",
+    "test": "vitest run --dir test",
+    "test:integration": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "vscode:prepublish": "nr build",
-    "release": "bumpp",
-    "ext:package": "vsce package --no-dependencies",
-    "ext:publish": "vsxpub --no-dependencies"
+    "lint": "eslint src webview scripts test",
+    "vscode:prepublish": "pnpm build",
+    "ext:package": "vsce package --no-dependencies --githubBranch main",
+    "ext:publish": "vsce publish --packagePath"
   },
   "devDependencies": {
     "@antfu/eslint-config": "^6.7.3",
-    "@antfu/ni": "^28.0.0",
     "@types/node": "^25.0.3",
     "@types/vscode": "^1.97.0",
+    "@types/ws": "^8.18.1",
     "@vscode/vsce": "^3.7.1",
-    "bumpp": "^10.3.2",
     "eslint": "^9.39.2",
-    "ovsx": "^0.10.7",
-    "reactive-vscode": "^1.0.0-beta.2",
-    "taze": "^19.9.2",
+    "playwright-core": "1.66.1",
     "tsdown": "^0.19.0-beta.3",
     "typescript": "^5.9.3",
-    "vite": "^7.3.0",
     "vitest": "^4.0.16",
-    "vscode-ext-gen": "^1.5.1",
-    "vsxpub": "^0.1.2"
+    "ws": "^8.20.0"
   }
 }

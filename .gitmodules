@@ -1,0 +1,4 @@
+[submodule "upstream/paseo"]
+	path = upstream/paseo
+	url = https://github.com/getpaseo/paseo.git
+	shallow = true
