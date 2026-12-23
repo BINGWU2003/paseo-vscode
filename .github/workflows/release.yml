@@ -22,14 +22,14 @@ jobs:
         with:
           fetch-depth: 0
       - &pnpm
-        uses: pnpm/action-setup@v6
+          uses: pnpm/action-setup@v6
       - &node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
+          uses: actions/setup-node@v7
+          with:
+            node-version: 24
+            cache: pnpm
       - &install
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: changesets/action@v2
         id: changesets
         with:
@@ -147,21 +147,21 @@ jobs:
       VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
     steps:
       - &checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          uses: actions/checkout@v7
+          with:
+            persist-credentials: false
       - *pnpm
       - *node
       - *install
       - &download
-        name: Download and verify the GitHub Release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release.outputs.version }}
-          SHA256: ${{ needs.release.outputs.sha256 }}
-        run: |
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
-          echo "$SHA256  $VSIX" | sha256sum --check
+          name: Download and verify the GitHub Release asset
+          env:
+            GH_TOKEN: ${{ github.token }}
+            VERSION: ${{ needs.release.outputs.version }}
+            SHA256: ${{ needs.release.outputs.sha256 }}
+          run: |
+            gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+            echo "$SHA256  $VSIX" | sha256sum --check
       - run: pnpm ext:publish "$VSIX" --oidc --skip-duplicate
 
   open-vsx:

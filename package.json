@@ -32,13 +32,13 @@
     "theme": "dark"
   },
   "files": [
-    "LICENSE.md",
     "CHANGELOG.md",
+    "LICENSE.md",
     "dist/**",
-    "res/icon.png",
-    "res/icon.svg",
+    "res/icon-dark.svg",
     "res/icon-light.svg",
-    "res/icon-dark.svg"
+    "res/icon.png",
+    "res/icon.svg"
   ],
   "engines": {
     "vscode": "^1.97.0"
@@ -182,7 +182,8 @@
     "test": "vitest run --dir test",
     "test:integration": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src webview scripts test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "vscode:prepublish": "pnpm build",
     "changeset": "changeset",
     "version:packages": "changeset version",

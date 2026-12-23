@@ -19,7 +19,8 @@
 | `pnpm build:host` | 使用 `tsdown` 打包扩展宿主 `src/index.ts` → `dist/index.cjs` |
 | `pnpm build:web` | 导出锁定上游源码、应用适配补丁并构建 Expo Web 产物到 `dist/web` |
 | `pnpm dev` | 开启扩展宿主 `tsdown --watch --sourcemap` 监听编译 |
-| `pnpm lint` | 运行 ESLint 检查 `src`、`webview`、`scripts` 与 `test` |
+| `pnpm lint` | 从仓库根目录检查源码、脚本、测试、构建配置、GitHub Actions 工作流、JSON、YAML 和 Markdown 代码块 |
+| `pnpm lint:fix` | 在相同范围内应用 ESLint 可自动修复的改动，提交前用 `git diff` 核对 |
 | `pnpm typecheck` | 运行 TypeScript 类型检查（`tsc --noEmit`） |
 | `pnpm test` | 运行 `test/` 下的 Vitest 单元测试 |
 | `pnpm test:integration` | 运行真实 VS Code 与临时 Paseo Daemon 的 Playwright 端到端冒烟测试 |
@@ -31,6 +32,8 @@
 | `pnpm version:packages` | 消费变更集，递增 `package.json` 版本号并更新 `CHANGELOG.md` |
 
 ## 本地开发与构建
+
+ESLint 使用 [项目配置](../eslint.config.mjs)、`.gitignore` 和 `@antfu/eslint-config` 的默认排除规则，跳过上游子模块、依赖、构建产物、缓存、临时文件、`pnpm-lock.yaml`、`.changeset/` 和 `CHANGELOG.md`。CI 和发布工作流均运行只读的 `pnpm lint`。
 
 需要 Node.js 24、npm 11、pnpm 10.27、Git 和 `tar`。
 
