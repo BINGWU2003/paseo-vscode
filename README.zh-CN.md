@@ -43,7 +43,7 @@ pnpm ext:package
 
 集成测试需要图形桌面、PATH 中的 `paseo` 和指向 VS Code 可执行文件的 `VSCODE_TEST_EXE`。完成构建后运行 `pnpm test:integration`。测试在临时目录创建独立的 Daemon 和 VS Code 配置，关闭 Relay，不发送 Agent 消息。
 
-维护者可参阅[双市场发布指南](docs/publishing.md)，将同一个 VSIX 发布到 Visual Studio Marketplace 和 Eclipse Open VSX。
+维护者可参阅[发布指南](docs/publishing.md)，将同一份 VSIX 发布到 [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases)、Visual Studio Marketplace 和 Eclipse Open VSX。
 
 ## 跟进官方版本
 

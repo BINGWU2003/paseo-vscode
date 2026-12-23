@@ -50,7 +50,7 @@ Press **F5** to launch the Extension Development Host. Run `pnpm dev` to watch h
 
 To run the integration test, set `VSCODE_TEST_EXE` to the VS Code executable and make sure a graphical desktop and the `paseo` CLI are available. After building, run `pnpm test:integration`. The test uses a temporary daemon and VS Code profile with Relay disabled. It sends no agent messages.
 
-Maintainers can follow the [publishing guide (Chinese)](docs/publishing.md) to publish one VSIX to Visual Studio Marketplace and Eclipse Open VSX.
+Maintainers can follow the [publishing guide (Chinese)](docs/publishing.md) to publish the same VSIX to [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases), Visual Studio Marketplace, and Eclipse Open VSX.
 
 ## Update the upstream client
 

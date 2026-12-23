@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,3 +74,35 @@ jobs:
         run: |
           : "${OVSX_PAT:?Configure the OVSX_PAT repository secret}"
           pnpm exec ovsx publish paseo-vscode.vsix --skip-duplicate
+
+  github-release:
+    name: Publish to GitHub Releases
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *download
+      - name: Publish versioned VSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          asset="paseo-vscode-${tag#v}.vsix"
+          mv paseo-vscode.vsix "$asset"
+
+          if ! release=$(gh release view "$tag" --json isDraft,assets 2>&1); then
+            if [[ "$release" != "release not found" ]]; then
+              echo "$release" >&2
+              exit 1
+            fi
+            gh release create "$tag" "$asset" --verify-tag --generate-notes
+          elif jq -e '.isDraft' <<< "$release" > /dev/null; then
+            echo "::error::Review the existing draft for $tag before retrying."
+            exit 1
+          elif jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" > /dev/null; then
+            echo "$asset already published. Skipping upload."
+          else
+            gh release upload "$tag" "$asset"
+          fi

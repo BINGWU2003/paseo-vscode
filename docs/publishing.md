@@ -1,8 +1,14 @@
 # 发布 Paseo for VS Code
 
-[发布工作流](../.github/workflows/release.yml)在推送 `v*` 标签时运行。合并 PR 不会发布。两个市场共用扩展标识 `BINGWU2003.paseo-vscode` 和同一份 VSIX。
+[发布工作流](../.github/workflows/release.yml)在推送与 `package.json` 版本对应的 `v*` 标签时运行。合并 PR 或删除标签不会发布。GitHub Releases 和两个扩展市场共用同一份 VSIX，扩展标识为 `BINGWU2003.paseo-vscode`。
 
 ## 首次配置
+
+### GitHub Releases
+
+工作流使用 GitHub Actions 自动提供的 `GITHUB_TOKEN`，仅为创建 Release 的任务授予 `contents: write` 权限。无需额外配置密钥或手动创建 Release。
+
+以 `v0.1.0` 为例，工作流会根据已有标签创建 Release，使用 GitHub 自动生成更新日志，并在 **Assets** 中提供 `paseo-vscode-0.1.0.vsix`。下载后可以在 VS Code 命令面板运行 `Extensions: Install from VSIX...` 安装。
 
 ### Visual Studio Marketplace
 
@@ -37,8 +43,8 @@ git tag v0.1.0 origin/main
 git push origin refs/tags/v0.1.0
 ```
 
-在 [Actions](https://github.com/BINGWU2003/paseo-vscode/actions/workflows/release.yml) 查看结果。工作流检查标签、运行 lint、类型检查和单元测试，随后打包一次。两个发布任务各自下载 `vsix` 产物并独立上传。请限制发布标签的创建权限，并审核发布工作流的改动。
+在 [Actions](https://github.com/BINGWU2003/paseo-vscode/actions/workflows/release.yml) 查看结果。工作流检查标签、运行 lint、类型检查和单元测试，随后打包一次。三个发布任务各自下载 `vsix` 产物并独立上传。请限制发布标签的创建权限，并审核发布工作流的改动。
 
-若一边发布失败，另一边仍可能已经公开。修复账号权限或令牌后，在原运行中选择 **Re-run failed jobs**。两个命令都会跳过已发布的同版本。若要更改已公开的包内容，请递增版本并推送新标签。
+若某个渠道失败，其他渠道仍可能已经公开。排除故障后，在原运行中选择 **Re-run failed jobs**。两个市场会跳过已发布的同版本。GitHub 任务会保留已有 Release 的说明和同名安装包，仅补传缺失的 VSIX。如果同一标签已有草稿，任务会停止，请先检查草稿再重试。若要更改已公开的包内容，请递增版本并推送新标签。
 
-发布完成后，在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=BINGWU2003.paseo-vscode) 和 [Open VSX](https://open-vsx.org/extension/BINGWU2003/paseo-vscode) 核对版本和图标。市场审核和索引可能需要一些时间。
+发布完成后，在 [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases) 核对安装包和更新日志，在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=BINGWU2003.paseo-vscode) 和 [Open VSX](https://open-vsx.org/extension/BINGWU2003/paseo-vscode) 核对版本和图标。市场审核和索引可能需要一些时间。
