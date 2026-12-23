@@ -2,7 +2,7 @@ import type { ExtensionContext, Webview, WebviewPanel, WebviewView } from 'vscod
 import type { InsertReferenceOptions, ReferenceItem } from './reference'
 import { randomUUID } from 'node:crypto'
 import process from 'node:process'
-import { commands, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
+import { commands, Range, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
 import { createBridge, discoverEndpoint } from './daemon'
 import { resolveEditorFile } from './editor'
 import { openExternal } from './external'
@@ -99,9 +99,19 @@ export function activate(context: ExtensionContext) {
             viewColumn: owner === panel ? ViewColumn.Beside : ViewColumn.Active,
           })
           if (Number.isSafeInteger(message.line) && message.line > 0) {
-            const range = editor.document.lineAt(Math.min(editor.document.lineCount, message.line) - 1).range
-            editor.selection = new Selection(range.start, range.start)
-            editor.revealRange(range)
+            const startLine = Math.min(editor.document.lineCount, message.line) - 1
+            const start = editor.document.lineAt(startLine).range.start
+            if (Number.isSafeInteger(message.endLine) && message.endLine >= message.line) {
+              const endLine = Math.min(editor.document.lineCount, message.endLine) - 1
+              const end = editor.document.lineAt(endLine).range.end
+              editor.selection = new Selection(start, end)
+              editor.revealRange(new Range(start, end))
+            }
+            else {
+              const range = editor.document.lineAt(startLine).range
+              editor.selection = new Selection(range.start, range.start)
+              editor.revealRange(range)
+            }
           }
           opened = true
         }

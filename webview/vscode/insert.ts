@@ -1,4 +1,5 @@
 import { send, windows } from './bootstrap'
+import { setWorkspaceRoot } from './editor'
 
 export interface ReferenceItem {
   fsPath: string
@@ -90,12 +91,14 @@ export function registerComposerInsert(root: string | null, handler: InsertHandl
   }
   activeHandler = handler
   activeRoot = root
+  setWorkspaceRoot(root)
   send({ type: 'composerReady', ready: true })
   return () => {
     if (activeHandler !== handler)
       return
     activeHandler = null
     activeRoot = null
+    setWorkspaceRoot(null)
     send({ type: 'composerReady', ready: false })
   }
 }

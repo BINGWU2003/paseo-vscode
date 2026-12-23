@@ -94,7 +94,7 @@
     ],
     "keybindings": [
       {
-        "key": "ctrl+alt+k",
+        "key": "ctrl+alt+p",
         "command": "paseo.insert",
         "when": "editorTextFocus && resourceScheme == file",
         "args": {

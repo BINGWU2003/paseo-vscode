@@ -85,6 +85,58 @@ export function adapt(app) {
     ['      openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),', '      openEditor(workspaceDirectory, location, () => openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),'],
     ['        parentTabId: input.parentTabId,\n      });\n    },\n    [openInSidePane, workspaceKey],', '        parentTabId: input.parentTabId,\n      }));\n    },\n    [openInSidePane, workspaceKey, workspaceDirectory],'],
   ])
+  patch('src/composer/attachments/compact-tray.tsx', [
+    ['import { getWorkspaceFileAttachmentKey }', 'import { formatLineRange } from "@/vscode/editor";\nimport { getWorkspaceFileAttachmentKey }'],
+    [[
+      '      // The path is for the list; beside the name a chip shows only what kind of file it is.',
+      '      type: kind.type === "file" ? kind.fileType : "",',
+      '      kind,',
+      '      open: null,',
+    ].join('\n'), [
+      '      type: (attachment.selection.kind === "line_range" ? formatLineRange(attachment.selection.startLine, attachment.selection.endLine) : "") || (kind.type === "file" ? kind.fileType : ""),',
+      '      kind,',
+      '      open: call,',
+    ].join('\n')],
+  ])
+  patch('src/composer/actions.ts', [
+    ['import type { SelectedFile }', 'import { openWorkspaceFile } from "@/vscode/editor";\nimport type { SelectedFile }'],
+    ['  if (input.attachment.kind === "file" || input.attachment.kind === "workspace_file") {\n    return;\n  }', [
+      '  if (input.attachment.kind === "workspace_file") {',
+      '    const { path, selection } = input.attachment;',
+      '    openWorkspaceFile(selection.kind === "line_range"',
+      '      ? { path, lineStart: selection.startLine, lineEnd: selection.endLine }',
+      '      : { path });',
+      '    return;',
+      '  }',
+      '  if (input.attachment.kind === "file") {',
+      '    return;',
+      '  }',
+    ].join('\n')],
+  ])
+  patch('src/components/message-attachments.tsx', [
+    ['import { getSentWorkspaceFileSubtitle }', 'import { formatLineRange, openWorkspaceFile, parseWorkspaceFileSubtitle } from "@/vscode/editor";\nimport { getSentWorkspaceFileSubtitle }'],
+    [[
+      '  if (path) {',
+      '    const kind = fileKind(pill.title);',
+      '    const type = kind.type === "file" ? kind.fileType : "";',
+      '    return contentEntry({ key, content: { ...pill, subtitle: path }, type, kind, ...closed });',
+      '  }',
+    ].join('\n'), [
+      '  if (path) {',
+      '    const kind = fileKind(pill.title);',
+      '    const parsed = parseWorkspaceFileSubtitle(path);',
+      '    const type = formatLineRange(parsed.lineStart, parsed.lineEnd) || (kind.type === "file" ? kind.fileType : "");',
+      '    return contentEntry({',
+      '      key,',
+      '      content: { ...pill, subtitle: path },',
+      '      type,',
+      '      kind,',
+      '      ...closed,',
+      '      open: { type: "call", run: () => openWorkspaceFile(parsed) },',
+      '    });',
+      '  }',
+    ].join('\n')],
+  ])
   patch('src/app/index.tsx', [
     ['const isDesktop =', [
       'import { useSessionStore } from "@/stores/session-store";',
