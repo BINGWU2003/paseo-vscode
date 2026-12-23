@@ -13,6 +13,19 @@ export function send(message: object) {
   api.postMessage(message)
 }
 
+// Paseo has already classified and normalized this URL.
+export function openExternal(url: string) {
+  if (url.startsWith('https://') || url.startsWith('http://'))
+    send({ type: 'openExternal', url })
+}
+
+// VS Code also handles anchor clicks at window level, even after preventDefault().
+// Keep links already handled by Paseo from opening a second time.
+document.addEventListener('click', (event) => {
+  if (event.defaultPrevented && event.target instanceof Element && event.target.closest('a[href]'))
+    event.stopPropagation()
+})
+
 // Expo Router derives the initial route from the webview document URL.
 history.replaceState(history.state, '', `/${location.search}${location.hash}`)
 Object.assign(globalThis, { __PASEO_INITIAL_DAEMON_CONNECTION__: { listen: endpoint } })
