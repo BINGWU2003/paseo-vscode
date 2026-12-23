@@ -1,7 +1,103 @@
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { WebSocketServer } from 'ws'
+import { authenticateHello, createBridge, parseEndpoint } from '../src/daemon'
+import { resolveEditorFile } from '../src/editor'
+import { renderHtml } from '../src/html'
+import { matchWorkspace } from '../webview/vscode/match'
 
-describe('should', () => {
-  it('exported', () => {
-    expect(1).toEqual(1)
+describe('workspace daemon', () => {
+  it('maps wildcard listeners to loopback and rejects remote addresses and URL components', () => {
+    expect(parseEndpoint('0.0.0.0:6767')).toBe('127.0.0.1:6767')
+    expect(parseEndpoint('[::]:6767')).toBe('[::1]:6767')
+    for (const value of ['10.0.0.1:6767', '127.0.0.1:0', 'localhost:65536', 'localhost:1/x', 'localhost@evil:22', 'pipe:foo'])
+      expect(() => parseEndpoint(value)).toThrow()
   })
+
+  it('authenticates only a Paseo hello', () => {
+    expect(() => authenticateHello('{"type":"other"}', 'private')).toThrow()
+    const hello = { type: 'hello', protocolVersion: 1, clientId: 'test', capabilities: { compression: true } }
+    expect(JSON.parse(authenticateHello(JSON.stringify(hello), 'a b'))).toEqual({
+      ...hello,
+      auth: { kind: 'password', password: 'a b' },
+    })
+  })
+
+  it('pins connections, injects host credentials and passes binary frames both ways', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/ws' })
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string')
+      throw new Error('missing test port')
+    const endpoint = `127.0.0.1:${address.port}`
+    const id = randomUUID()
+    const events: object[] = []
+    const bridge = createBridge(endpoint, 'p@ss word', event => events.push(event))
+    try {
+      bridge.receive({ type: 'connect', id, data: 'ws://localhost:1/ws' })
+      expect(events.pop()).toMatchObject({ type: 'close', code: 1008 })
+      const ready = once(server, 'connection')
+      bridge.receive({ type: 'connect', id, data: `ws://localhost:${address.port}/ws` })
+      const [peer] = await ready
+      await expect.poll(() => events[0]).toEqual({ id, type: 'open' })
+      const hello = once(peer, 'message')
+      bridge.receive({ id, type: 'send', data: '{"type":"hello","protocolVersion":1}' })
+      expect(JSON.parse(String((await hello)[0])).auth.password).toEqual('p@ss word')
+      const binary = once(peer, 'message')
+      const payload = Uint8Array.of(7, 0, 255)
+      bridge.receive({ id, type: 'send', data: payload.buffer })
+      expect([...(await binary)[0]]).toEqual([...payload])
+      peer.send(payload)
+      await expect.poll(() => events[1]).toEqual({ id, type: 'message', data: payload.buffer })
+      expect(JSON.stringify(events)).not.toContain('p@ss word')
+      bridge.receive({ id, type: 'close' })
+      await expect.poll(() => events[2]).toMatchObject({ type: 'close' })
+    }
+    finally {
+      bridge.dispose()
+      server.close()
+    }
+  })
+})
+
+it('rewrites Expo root URLs and safely encodes the workspace config', () => {
+  const html = renderHtml('<head><link href="/assets/asset.css"></head><script src="/_expo/main.js"></script>', 'https://local/web', 'https://local', {
+    endpoint: '127.0.0.1:6767',
+    folders: ['"><script>bad</script>'],
+    windows: false,
+  })
+  expect(html).toContain('src="https://local/web/_expo/main.js"')
+  expect(html).not.toContain('<base ')
+  expect(html).toContain('href="https://local/web/assets/asset.css"')
+  expect(html).not.toContain('<script>bad')
+  expect(html).toContain('Content-Security-Policy')
+})
+
+it('matches exact workspace and worktree roots using the workspace host OS', () => {
+  const entries = [{ id: 'main', workspaceDirectory: 'D:/Code' }, { id: 'worktree', workspaceDirectory: 'D:/Code/topic' }]
+  expect(matchWorkspace(['d:\\code\\topic\\'], entries, true)).toBe('worktree')
+  expect(matchWorkspace(['D:/code/topic'], entries, false)).toBeNull()
+  expect(matchWorkspace(['D:/Code/a'], entries, true)).toBeNull()
+})
+
+it('limits editor requests to files inside the workspace including symlinks', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'paseo-vscode-'))
+  const root = join(base, 'root')
+  try {
+    await mkdir(root)
+    await writeFile(join(root, 'inside'), '')
+    await writeFile(join(base, 'outside'), '')
+    await symlink(base, join(root, 'escape'), 'junction')
+    expect(await resolveEditorFile([root], root, 'inside')).toBe(join(root, 'inside'))
+    expect(await resolveEditorFile([root], root, '../outside')).toBeUndefined()
+    expect(await resolveEditorFile([root], root, 'escape/outside')).toBeUndefined()
+    expect(await resolveEditorFile([root], base, 'outside')).toBeUndefined()
+  }
+  finally {
+    await rm(base, { recursive: true, force: true })
+  }
 })
