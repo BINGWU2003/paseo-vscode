@@ -5,26 +5,40 @@
   "version": "0.3.0",
   "private": true,
   "packageManager": "pnpm@10.27.0",
-  "description": "Use the Paseo web client with a workspace-local daemon in VS Code. Unofficial community extension.",
+  "description": "Connect to a Paseo daemon on your workspace host, chat with coding agents in the sidebar or editor, and reference files and selections. This extension is independently developed by the community and is not affiliated with, endorsed by, or maintained by the Paseo project.",
   "license": "MIT",
+  "homepage": "https://github.com/BINGWU2003/paseo-vscode#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/BINGWU2003/paseo-vscode"
+    "url": "https://github.com/BINGWU2003/paseo-vscode.git"
   },
+  "bugs": {
+    "url": "https://github.com/BINGWU2003/paseo-vscode/issues"
+  },
+  "keywords": [
+    "paseo",
+    "paseo daemon",
+    "coding agent",
+    "ai chat"
+  ],
   "categories": [
     "AI",
     "Chat"
   ],
   "main": "./dist/index.cjs",
   "icon": "res/icon.png",
+  "galleryBanner": {
+    "color": "#09090B",
+    "theme": "dark"
+  },
   "files": [
-    "LICENSE.md",
     "CHANGELOG.md",
+    "LICENSE.md",
     "dist/**",
-    "res/icon.png",
-    "res/icon.svg",
+    "res/icon-dark.svg",
     "res/icon-light.svg",
-    "res/icon-dark.svg"
+    "res/icon.png",
+    "res/icon.svg"
   ],
   "engines": {
     "vscode": "^1.97.0"
@@ -101,12 +115,9 @@
     ],
     "keybindings": [
       {
-        "key": "ctrl+alt+m",
+        "key": "ctrl+l",
         "command": "paseo.insert",
-        "when": "editorTextFocus && resourceScheme == file",
-        "args": {
-          "omitCursorLine": true
-        }
+        "when": "editorTextFocus && resourceScheme == file"
       }
     ],
     "menus": {
@@ -150,13 +161,13 @@
           "enum": ["prompt", "always", "never"],
           "default": "prompt",
           "scope": "machine",
-          "description": "Add unmatched VS Code workspace folders to Paseo on the workspace host. Ask first, always add, or add manually."
+          "description": "Add unmatched VS Code workspace folders to Paseo on the workspace host: prompt asks first, always adds automatically, and never requires manual addition."
         },
         "paseo.endpoint": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Paseo TCP endpoint on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read the daemon configuration."
+          "description": "Loopback TCP address of the Paseo daemon on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read PASEO_VSCODE_ENDPOINT, Paseo's config.json, or default to 127.0.0.1:6767."
         }
       }
     }
@@ -171,7 +182,8 @@
     "test": "vitest run --dir test",
     "test:integration": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src webview scripts test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "vscode:prepublish": "pnpm build",
     "changeset": "changeset",
     "version:packages": "changeset version",

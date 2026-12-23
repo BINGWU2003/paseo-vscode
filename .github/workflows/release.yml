@@ -22,14 +22,14 @@ jobs:
         with:
           fetch-depth: 0
       - &pnpm
-        uses: pnpm/action-setup@v6
+          uses: pnpm/action-setup@v6
       - &node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
+          uses: actions/setup-node@v7
+          with:
+            node-version: 24
+            cache: pnpm
       - &install
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: changesets/action@v2
         id: changesets
         with:
@@ -108,6 +108,22 @@ jobs:
           pnpm typecheck
           pnpm test
           pnpm ext:package --out "paseo-for-vscode-$VERSION.vsix"
+      - name: Generate release notes from the packaged Paseo version
+        if: steps.bump.outputs.version
+        shell: bash
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          node scripts/changelog.mjs extract "$VERSION" > "$notes"
+          unzip -p "paseo-for-vscode-$VERSION.vsix" extension/dist/web/upstream.json |
+            jq -er --arg version "$VERSION" --slurpfile lock .paseo-release.json '
+              if .extensionVersion != $version or .channel != "stable" or .repository != "getpaseo/paseo"
+                or .tag != $lock[0].tag or .commit != $lock[0].commit
+              then error("Packaged Paseo metadata does not match the release")
+              else "\nExtension v\(.extensionVersion) · [Paseo Web \(.tag)](https://github.com/\(.repository)/releases/tag/\(.tag)) · [\(.commit[:8])](https://github.com/\(.repository)/commit/\(.commit)) · Stable"
+              end
+            ' >> "$notes"
       - name: Publish VSIX to GitHub Releases
         id: publish
         if: steps.bump.outputs.version
@@ -116,7 +132,6 @@ jobs:
           VERSION: ${{ steps.bump.outputs.version }}
         run: |
           vsix="paseo-for-vscode-$VERSION.vsix"
-          node scripts/changelog.mjs extract "$VERSION" > "$RUNNER_TEMP/notes.md"
           echo "sha256=$(sha256sum "$vsix" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           gh release create "v$VERSION" "$vsix" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
@@ -132,21 +147,21 @@ jobs:
       VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
     steps:
       - &checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          uses: actions/checkout@v7
+          with:
+            persist-credentials: false
       - *pnpm
       - *node
       - *install
       - &download
-        name: Download and verify the GitHub Release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release.outputs.version }}
-          SHA256: ${{ needs.release.outputs.sha256 }}
-        run: |
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
-          echo "$SHA256  $VSIX" | sha256sum --check
+          name: Download and verify the GitHub Release asset
+          env:
+            GH_TOKEN: ${{ github.token }}
+            VERSION: ${{ needs.release.outputs.version }}
+            SHA256: ${{ needs.release.outputs.sha256 }}
+          run: |
+            gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+            echo "$SHA256  $VSIX" | sha256sum --check
       - run: pnpm ext:publish "$VSIX" --oidc --skip-duplicate
 
   open-vsx:

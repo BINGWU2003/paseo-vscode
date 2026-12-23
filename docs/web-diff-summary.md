@@ -1,0 +1,64 @@
+# Paseo Web 与 VS Code 适配
+
+[返回中文首页](../README.zh-CN.md) · [开发与发布指南](maintenance.md) · [版本记录](../.paseo-release.json)
+
+当前上游正式版基线以 [.paseo-release.json](../.paseo-release.json) 为准（记录发布标签与完整提交哈希）。本仓库仅跟踪 `upstream/paseo` 子模块指针、独立适配模块 `webview/`、扩展宿主 `src/` 与构建脚本，不将生成的上游 Web 副本和构建产物纳入版本控制。
+
+## 构建与适配流水线
+
+1. **锁定校验与源码导出**（[scripts/upstream.mjs](../scripts/upstream.mjs)、[scripts/build-web.mjs](../scripts/build-web.mjs)）— 核对 `.paseo-release.json` 格式、`upstream/paseo` 当前 `HEAD` 提交与上游 `package.json` 版本号；使用 `git archive`（`core.autocrlf=false`）将锁定提交导出并解压到 `.cache/<commit>`，全程不向子模块写入任何文件或安装依赖。
+2. **集成点检查与源码打补丁**（[scripts/adapt.mjs](../scripts/adapt.mjs)）— 先校验 6 个上游集成点标记存在，将 `webview/` 递归复制到 `.cache/<commit>/packages/app/src/`，随后对 8 个上游文件按精确锚点调用 `replaceOnce` 应用补丁并在文件顶部添加 `// Modified for Paseo for VS Code.`。任意标记缺失或替换锚点缺失/不唯一时构建立即失败。
+3. **上游依赖与 Expo Web 导出**（[scripts/build-web.mjs](../scripts/build-web.mjs)）— 在 `.cache/<commit>` 内通过 `.vscode-deps` 缓存戳跳过重复安装；首次安装仅拉取 Web 所需的 8 个上游工作区（`app`、`client`、`protocol`、`relay`、`plugin`、`highlight`、`expo-two-way-audio`、`react-native-enriched-markdown`），使用 `npm ci --ignore-scripts` 跳过 Electron 二进制与 ONNX Runtime 下载，显式运行 `npm run postinstall` 与 `npm run build:app-deps`，最后在 `PASEO_WEB_PLATFORM=vscode` 环境下执行 `expo export --platform web --max-workers 4`。
+4. **产物归档、缓存戳与构建元数据**（[scripts/build-web.mjs](../scripts/build-web.mjs)）— 将 `packages/app/dist` 复制到 `dist/web`，附带复制 `dist/LICENSE.paseo`（上游 Apache-2.0）与 `dist/LICENSE.ws`（`ws` MIT），并将锁定提交、`scripts/adapt.mjs`、`scripts/build-web.mjs` 与 `webview/**` 的 SHA-256 写入 `dist/paseo-build` 供后续构建复用。每次运行都会重写 `dist/web/upstream.json`（记录 `tag`、`commit`、`repository`、`channel`、`extensionVersion`），供发版流程校验。
+
+## 上游补丁清单
+
+以下均为 [scripts/adapt.mjs](../scripts/adapt.mjs) 在 `.cache/<commit>/packages/app/` 中打补丁的文件：
+
+| 功能分组 | 上游文件（`packages/app/` 下） | 适配要点 |
+| --- | --- | --- |
+| 启动引导与资源重写 | `index.ts` | 在 `@expo/metro-runtime` 后立即引入 `./src/vscode/bootstrap`，初始化宿主连接提示、重写 Metro 分包加载路径并阻止链接被重复打开 |
+| 外部网页链接 | `src/utils/open-external-url.ts` | 将 `window.open(...)` 替换为 `openExternal(url)`，经由扩展宿主安全打开浏览器 |
+| 工作区引用插入与文件打开 | `src/screens/workspace/workspace-screen.tsx` | 当路由激活且存在 `agent`/`draft` 标签页时注册 `registerComposerInsert`，向目标草稿附加 `workspace_file` 并切换显示对应标签；包装 `openPreferredWorkspaceTarget`，先尝试通过 `openEditor` 在 VS Code 中打开，失败时回退 Paseo 内置文件预览 |
+| 输入框附件胶囊 | `src/composer/attachments/compact-tray.tsx`、`src/composer/actions.ts` | 为带行范围的 `workspace_file` 附件显示 `L<start>-<end>`（或 `L<line>`）标签并启用点击动作；点击 `workspace_file` 附件时调用 `openWorkspaceFile` 跳回 VS Code |
+| 已发送消息附件 | `src/components/message-attachments.tsx` | 解析已发送文件附件副标题中的行范围（`path · start-end`），展示行号标签并支持点击跳回 VS Code 对应文件与行范围 |
+| 项目同步与手动添加 | `src/app/_layout.tsx` | 挂载 `<VSCodeProjects />`，在首个在线宿主服务完成工作区 hydration 且离开启动页 `/` 后调用 `listenForProjects`，响应 `Add Project` 与 `autoOpenWorkspace` |
+| 启动工作区匹配 | `src/app/index.tsx` | 存在 VS Code 工作区目录时等待工作区 hydration 完成，按 `matchWorkspace` 优先重定向到首个完全匹配的 Paseo 工作区或 worktree |
+
+## 连接、链接与引用行为规则
+
+- **WebSocket 代理与密码鉴权**（[webview/runtime/websocket-factory.vscode.ts](../webview/runtime/websocket-factory.vscode.ts)、[src/daemon.ts](../src/daemon.ts)、[src/html.ts](../src/html.ts)）：Webview 的 CSP 将 `connect-src` 限制为 `<cspSource> blob: data:`，禁止页面直接发起网络请求。`HostSocket` 通过 `postMessage` 经扩展宿主 `createBridge` 转发到 `ws://<endpoint>/ws`（仅允许配置端点及规范化后的 `ws://localhost:<port>/ws`，每视图最多 8 条并发连接，握手超时 6 秒）。宿主拦截每条连接的首个文本帧，校验 `{ type: "hello", protocolVersion: 1 }` 后注入 `auth: { kind: "password", password }`，密码始终留在扩展宿主与 VS Code SecretStorage 中。
+- **工作区文件打开与安全校验**（[webview/vscode/editor.ts](../webview/vscode/editor.ts)、[src/editor.ts](../src/editor.ts)）：聊天文件链接、输入框附件与已发送附件均向宿主发送 `openFile` 请求（5 秒超时）。从编辑器标签页触发时在 `ViewColumn.Beside` 打开，从侧边栏触发时在 `ViewColumn.Active` 打开并高亮选中目标行范围。宿主通过 `resolveEditorFile` 验证 `root` 属于当前打开的 VS Code 工作区、拒绝 `..` 或绝对路径越界，并确认 `realpath` 解析后的真实路径仍位于工作区目录内；校验失败或文件不可访问时返回 `opened: false`，聊天链接自动回退 Paseo 预览。
+- **外部网页链接**（[webview/vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)、[src/external.ts](../src/external.ts)）：`bootstrap.ts` 重写 `window.open` 将链接发给宿主，并在捕获阶段对已 `defaultPrevented` 的 `a[href]` 点击调用 `stopPropagation()` 以避免 VS Code 重复打开。宿主仅放行 `http:` 与 `https:` 协议且通过 `URL.canParse` 的 URL，交由 `vscode.env.openExternal` 打开。
+- **代码与文件树引用**（[src/reference.ts](../src/reference.ts)、[src/target.ts](../src/target.ts)、[webview/vscode/insert.ts](../webview/vscode/insert.ts)）：仅接受 `file:` 协议本地文件。`Ctrl+L`、编辑器右键菜单和命令面板共用同一命令。选中代码时引用选中行，无选区时引用整个文件。多行选区若末尾光标位于第 0 列（`end.character === 0`）会自动排除尾随空行。宿主优先发送到当前可见且就绪的 Paseo 视图（未打开时自动聚焦侧边栏并最多等待 10 秒），Webview 按当前工作区根目录解析相对路径并附加到聚焦或首个 `agent`/`draft` 标签页。
+
+## 独立适配模块与测试覆盖
+
+### Web 适配模块（`webview/`）
+
+- [runtime/websocket-factory.vscode.ts](../webview/runtime/websocket-factory.vscode.ts)：通过 `PASEO_WEB_PLATFORM=vscode` 供 Metro 加载的自定义 WebSocket 工厂，将连接与收发代理到宿主桥接。
+- [vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)：读取 `meta[name=paseo-host]` 初始化配置、注入 `__PASEO_INITIAL_DAEMON_CONNECTION__`、规范化 Expo Router 初始路由、重写 Metro `__loadBundleAsync` `/_expo/` 路径并代理 `window.open`。
+- [vscode/editor.ts](../webview/vscode/editor.ts)：封装 `openEditor`、`openWorkspaceFile`、行号范围格式化（`formatLineRange`）与已发送附件副标题解析（`parseWorkspaceFileSubtitle`）。
+- [vscode/insert.ts](../webview/vscode/insert.ts)：管理活跃工作区的插入处理器注册、`composerReady` 状态上报、相对路径解析与附件写入。
+- [vscode/match.ts](../webview/vscode/match.ts)：按 VS Code 工作区目录顺序精确匹配 Paseo 工作区或 worktree（Windows 下大小写不敏感并统一斜杠）。
+- [vscode/projects.ts](../webview/vscode/projects.ts)：监听宿主 `addProject` / `checkProjects` 消息，上报未匹配目录并执行自动添加或打开项目页面。
+
+### 扩展宿主模块（`src/`）
+
+- **入口、视图与 HTML**：[index.ts](../src/index.ts)（命令注册、侧边栏与编辑器视图生命周期、密码存储、配置与工作区监听）、[html.ts](../src/html.ts)（重写静态资源 URI、注入 `paseo-host` 元数据与严格 CSP）、[target.ts](../src/target.ts)（追踪可见视图、就绪状态与插入/加项目目标调度）。
+- **连接与鉴权**：[daemon.ts](../src/daemon.ts)（地址发现优先级、仅回环 TCP 校验、WebSocket 桥接与 `hello` 密码注入）。
+- **工作区、编辑器与外链**：[projects.ts](../src/projects.ts)（工作区宿主目录校验、`autoOpenWorkspace` 决策去重与同步）、[editor.ts](../src/editor.ts)（路径穿越与符号链接校验、VS Code 打开与定位）、[reference.ts](../src/reference.ts)（编辑器选区与资源管理器文件解析）、[external.ts](../src/external.ts)（`http:`/`https:` 外链白名单校验）。
+
+### 单元测试覆盖（`test/`）
+
+- **宿主与协议**：[index.test.ts](../test/index.test.ts)、[projects.test.ts](../test/projects.test.ts)、[reference.test.ts](../test/reference.test.ts)、[external.test.ts](../test/external.test.ts)。
+- **Web 适配与发布脚本**：[webview.test.ts](../test/webview.test.ts)、[changelog.test.ts](../test/changelog.test.ts)。
+- **端到端冒烟测试**：[scripts/smoke.mjs](../scripts/smoke.mjs)（通过 `pnpm test:integration` 运行）。
+
+## 升级必查不变量
+
+- **6 个上游集成点标记**：[scripts/adapt.mjs](../scripts/adapt.mjs) 在打补丁前强校验以下标记存在——`metro.config.cjs`（`process.env.PASEO_WEB_PLATFORM`）、`src/runtime/websocket-factory.web.ts`（`createAppWebSocketFactory`）、`src/runtime/host-runtime.ts`（`__PASEO_INITIAL_DAEMON_CONNECTION__`）、`src/attachments/workspace-file.ts`（`createWorkspaceFileAttachment`）、`src/composer/focused-chat-target.ts`（`resolveFocusedChatTarget`）和 `src/stores/draft-store/index.ts`（`attachWorkspaceFile`）。升级上游时若接口重命名或重构，需同步调整补丁与 `webview/`。
+- **Metro 平台后缀与分包加载**：`PASEO_WEB_PLATFORM=vscode` 依赖 Metro 按平台后缀解析 `websocket-factory.vscode.ts`；Webview 中按需分包依赖 `bootstrap.ts` 对 `__loadBundleAsync` 的 `/_expo/` 路径重写（端到端测试会监控 `AsyncRequireError` 与 CSP 报错）。
+- **Daemon 协议 v1 握手注入**：`src/daemon.ts` 的 `authenticateHello` 假设首条文本消息包含 `{ type: "hello", protocolVersion: 1 }` 并支持 `auth: { kind: "password", password }`；若上游升级协议版本或鉴权字段，必须同步更新宿主桥接。
+- **附件结构与副标题行号格式**：`compact-tray.tsx`、`actions.ts` 与 `message-attachments.tsx` 依赖 `workspace_file` 附件的 `selection.kind === "line_range"` 结构及已发送附件 `path · start-end` 副标题格式，变动时需同步调整 `webview/vscode/editor.ts`。
+- **工作区路由与多根行为**：`index.tsx`、`_layout.tsx` 及 `scripts/smoke.mjs` 依赖 `/h/<serverId>/workspace/...` 与新建工作区查询参数 `dir`，且添加未匹配目录时不得顶替已打开的工作区。

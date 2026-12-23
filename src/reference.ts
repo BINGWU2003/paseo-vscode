@@ -1,9 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path'
 
-export interface InsertReferenceOptions {
-  omitCursorLine?: boolean
-}
-
 export interface EditorPositionLike {
   readonly line: number
   readonly character: number
@@ -18,7 +14,6 @@ export interface EditorSelectionLike {
 export interface TextEditorLike<S extends EditorSelectionLike = EditorSelectionLike> {
   readonly document: {
     readonly uri: { readonly scheme: string, readonly fsPath: string }
-    readonly lineAt?: (line: number) => { readonly text: string }
   }
   readonly selection: S
 }
@@ -61,22 +56,14 @@ export function buildFileUriReferences(
 export function buildEditorReferences<S extends EditorSelectionLike>(
   editor: TextEditorLike<S>,
   workspaceRoot?: string,
-  options?: InsertReferenceOptions,
 ): ReferenceItem[] {
   const { document, selection } = editor
   if (document.uri.scheme !== 'file')
     throw new Error('Select a local file first.')
   const fsPath = document.uri.fsPath
   const relativePath = toRelativePath(fsPath, workspaceRoot)
-  if (selection.isEmpty) {
-    if (options?.omitCursorLine === true)
-      return [{ fsPath, relativePath }]
-    const line = selection.start.line + 1
-    const text = document.lineAt?.(selection.start.line)?.text ?? ''
-    if (!text.trim())
-      return [{ fsPath, relativePath }]
-    return [{ fsPath, relativePath, startLine: line, endLine: line }]
-  }
+  if (selection.isEmpty)
+    return [{ fsPath, relativePath }]
   const startLine = selection.start.line + 1
   const endLine = selection.end.character === 0 && selection.end.line > selection.start.line
     ? selection.end.line
