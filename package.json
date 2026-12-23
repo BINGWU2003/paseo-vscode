@@ -2,7 +2,7 @@
   "publisher": "BINGWU2003",
   "name": "paseo-for-vscode",
   "displayName": "Paseo for VS Code",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "packageManager": "pnpm@10.27.0",
   "description": "Use the Paseo web client with a workspace-local daemon in VS Code. Unofficial community extension.",
