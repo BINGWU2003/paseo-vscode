@@ -63,3 +63,12 @@ else {
   copyFileSync('node_modules/ws/LICENSE', 'dist/LICENSE.ws')
   writeFileSync('dist/paseo-build', version)
 }
+
+// A new extension version can reuse the same cached Paseo Web bundle.
+const upstream = {
+  ...release,
+  repository: 'getpaseo/paseo',
+  channel: 'stable',
+  extensionVersion: JSON.parse(readFileSync('package.json', 'utf8')).version,
+}
+writeFileSync(join(output, 'upstream.json'), `${JSON.stringify(upstream, null, 2)}\n`)

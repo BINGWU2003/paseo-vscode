@@ -1,6 +1,6 @@
 import type { ExtensionContext, Webview, WebviewPanel, WebviewView } from 'vscode'
 import type { AutoOpenWorkspace, ProjectTarget } from './projects'
-import type { InsertReferenceOptions, ReferenceItem } from './reference'
+import type { ReferenceItem } from './reference'
 import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import { commands, Range, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
@@ -302,11 +302,8 @@ export function activate(context: ExtensionContext) {
             void window.showInformationMessage('Select a local file first.')
             return
           }
-          const options: InsertReferenceOptions | undefined = typeof arg === 'object' && arg !== null && !(arg instanceof Uri)
-            ? arg as InsertReferenceOptions
-            : undefined
           const root = workspace.getWorkspaceFolder(activeEditor.document.uri)?.uri.fsPath
-          items = buildEditorReferences(activeEditor, root, options)
+          items = buildEditorReferences(activeEditor, root)
         }
       }
       catch (error) {

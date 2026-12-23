@@ -3,7 +3,7 @@ import { buildEditorReferences, buildFileUriReferences } from '../src/reference'
 import { resolveInsertTarget } from '../src/target'
 
 describe('reference extraction', () => {
-  it('builds whole-file reference for empty selection when omitCursorLine is true, and single-line reference otherwise', () => {
+  it('references the whole file without a selection even on a non-blank line', () => {
     const editor = {
       document: {
         uri: { scheme: 'file', fsPath: '/workspace/src/index.ts' },
@@ -15,28 +15,24 @@ describe('reference extraction', () => {
         isEmpty: true,
       },
     }
-    expect(buildEditorReferences(editor, '/workspace', { omitCursorLine: true })).toEqual([
-      { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts' },
-    ])
     expect(buildEditorReferences(editor, '/workspace')).toEqual([
-      { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts', startLine: 15, endLine: 15 },
+      { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts' },
     ])
   })
 
-  it('falls back to whole-file reference when cursor is on a blank line', () => {
+  it('references a single line when part of that line is selected', () => {
     const editor = {
       document: {
         uri: { scheme: 'file', fsPath: '/workspace/src/index.ts' },
-        lineAt: () => ({ text: '   ' }),
       },
       selection: {
         start: { line: 2, character: 0 },
-        end: { line: 2, character: 0 },
-        isEmpty: true,
+        end: { line: 2, character: 5 },
+        isEmpty: false,
       },
     }
     expect(buildEditorReferences(editor, '/workspace')).toEqual([
-      { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts' },
+      { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts', startLine: 3, endLine: 3 },
     ])
   })
 
@@ -51,7 +47,7 @@ describe('reference extraction', () => {
         isEmpty: false,
       },
     }
-    expect(buildEditorReferences(editor, '/workspace', { omitCursorLine: true })).toEqual([
+    expect(buildEditorReferences(editor, '/workspace')).toEqual([
       { fsPath: '/workspace/src/app.ts', relativePath: 'src/app.ts', startLine: 10, endLine: 12 },
     ])
   })
