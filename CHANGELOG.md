@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.1
+
+### Patch Changes
+
+- [#11](https://github.com/BINGWU2003/paseo-vscode/pull/11) [`51c150e`](https://github.com/BINGWU2003/paseo-vscode/commit/51c150ead79c7b8c5db0c034176c324db476a3f7) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 将本地文件编辑器中引用文件或选区的默认快捷键从 `Ctrl+Alt+M` 改为 `Ctrl+L`。快捷键、编辑器右键菜单和命令面板现在都遵循同一规则，选中代码时附加选中行，未选中时附加整个文件。
+
 ## 0.3.0
 
 ### Minor Changes
