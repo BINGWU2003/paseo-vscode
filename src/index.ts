@@ -118,6 +118,10 @@ export function activate(context: ExtensionContext) {
       if (panel)
         return panel.reveal()
       panel = window.createWebviewPanel('paseo.editor', 'Paseo', ViewColumn.Active, { retainContextWhenHidden: true })
+      panel.iconPath = {
+        light: Uri.joinPath(context.extensionUri, 'res', 'icon-light.svg'),
+        dark: Uri.joinPath(context.extensionUri, 'res', 'icon-dark.svg'),
+      }
       return attach(panel)
     }),
     commands.registerCommand('paseo.refresh', refresh),

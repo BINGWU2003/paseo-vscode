@@ -21,7 +21,9 @@
     "LICENSE.md",
     "dist/**",
     "res/icon.png",
-    "res/icon.svg"
+    "res/icon.svg",
+    "res/icon-light.svg",
+    "res/icon-dark.svg"
   ],
   "engines": {
     "vscode": "^1.97.0"
@@ -50,7 +52,8 @@
         {
           "id": "paseo.chat",
           "name": "Paseo",
-          "type": "webview"
+          "type": "webview",
+          "icon": "res/icon.svg"
         }
       ]
     },
