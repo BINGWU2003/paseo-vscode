@@ -2,7 +2,8 @@ declare function acquireVsCodeApi(): { postMessage: (message: object) => void }
 
 const api = acquireVsCodeApi()
 const meta = document.querySelector<HTMLMetaElement>('meta[name=paseo-host]')!
-export const { endpoint, folders, windows, assetBase } = JSON.parse(meta.content) as {
+export const { endpoint, folders, windows, assetBase, channel } = JSON.parse(meta.content) as {
+  channel: string
   assetBase: string
   endpoint: string
   folders: string[]

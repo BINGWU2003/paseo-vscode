@@ -17,6 +17,12 @@ paseo daemon start
 
 点击活动栏的 Paseo 图标，或运行 `Paseo: Open in Editor`。如果 Daemon 配置了密码，运行 `Paseo: Set Daemon Password`。密码按地址保存在 VS Code 的凭据存储中，可通过 `Paseo: Forget Daemon Password` 清除。
 
+## 添加项目
+
+点击 Paseo 侧边栏顶部的文件夹加号按钮，或运行 `Paseo: Add Project`，选择工作区主机上的目录，无需切换 VS Code 当前打开的文件夹。若已有匹配的工作区，Paseo 会直接打开它。添加新项目后，Paseo 会在新建工作区页面中选中该项目。
+
+连接后，Paseo 会逐一检查 VS Code 工作区目录是否匹配已注册的项目、工作区或 worktree。对于未匹配的目录，`paseo.autoOpenWorkspace` 默认为 `prompt`（询问后添加），也可设为 `always`（自动添加）或 `never`（仅手动添加）。添加项目不会启动 Agent。
+
 ## 连接与工作区
 
 扩展依次读取 `paseo.endpoint`、`PASEO_VSCODE_ENDPOINT`、Paseo 主目录中 `config.json` 的 `daemon.listen`，默认使用 `127.0.0.1:6767`。支持本机 TCP 回环地址。监听所有网卡的配置会映射到回环地址。当前版本不代理其他主机、Relay、Unix Socket 或 Windows 命名管道。

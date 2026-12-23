@@ -60,6 +60,12 @@
     },
     "commands": [
       {
+        "command": "paseo.addProject",
+        "category": "Paseo",
+        "title": "Add Project",
+        "icon": "$(new-folder)"
+      },
+      {
         "command": "paseo.open",
         "category": "Paseo",
         "title": "Open Sidebar"
@@ -106,14 +112,19 @@
     "menus": {
       "view/title": [
         {
+          "command": "paseo.addProject",
+          "when": "view == paseo.chat",
+          "group": "navigation@0"
+        },
+        {
           "command": "paseo.refresh",
           "when": "view == paseo.chat",
-          "group": "navigation"
+          "group": "navigation@1"
         },
         {
           "command": "paseo.editor",
           "when": "view == paseo.chat",
-          "group": "navigation"
+          "group": "navigation@2"
         }
       ],
       "editor/context": [
@@ -134,6 +145,13 @@
     "configuration": {
       "title": "Paseo",
       "properties": {
+        "paseo.autoOpenWorkspace": {
+          "type": "string",
+          "enum": ["prompt", "always", "never"],
+          "default": "prompt",
+          "scope": "machine",
+          "description": "Add unmatched VS Code workspace folders to Paseo on the workspace host. Ask first, always add, or add manually."
+        },
         "paseo.endpoint": {
           "type": "string",
           "default": "",
