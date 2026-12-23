@@ -5,21 +5,71 @@ on:
 permissions:
   contents: read
 jobs:
-  publish-extension:
+  package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: Check release tag
+        run: |
+          expected=$(node -p "'v' + require('./package.json').version")
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "::error::Expected tag $expected for this package.json"
+            exit 1
+          fi
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck && pnpm test
-      - run: pnpm ext:package
-      - run: pnpm ext:publish ./*.vsix
+      - run: pnpm ext:package --out paseo-vscode.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: paseo-vscode.vsix
+          if-no-files-found: error
+
+  marketplace:
+    name: Publish to VS Code Marketplace
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - *pnpm
+      - *node
+      - &install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - &download
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - run: pnpm ext:publish paseo-vscode.vsix --oidc --skip-duplicate
+
+  open-vsx:
+    name: Publish to Eclipse Open VSX
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *download
+      - name: Publish VSIX
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          : "${OVSX_PAT:?Configure the OVSX_PAT repository secret}"
+          pnpm exec ovsx publish paseo-vscode.vsix --skip-duplicate
