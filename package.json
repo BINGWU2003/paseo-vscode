@@ -156,7 +156,7 @@
     "lint": "eslint src webview scripts test",
     "vscode:prepublish": "pnpm build",
     "changeset": "changeset",
-    "changeset:version": "changeset version",
+    "version:packages": "changeset version",
     "ext:package": "vsce package --no-dependencies --githubBranch main",
     "ext:publish": "vsce publish --packagePath"
   },

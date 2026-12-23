@@ -1,152 +1,165 @@
 name: Publish Extension
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
 jobs:
-  prepare:
-    name: Prepare Release
+  version:
+    name: Create or update version PR
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency: changesets-main
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      should_release: ${{ steps.check.outputs.should_release }}
-      version: ${{ steps.check.outputs.version }}
-      tag: ${{ steps.check.outputs.tag }}
     steps:
-      - name: Verify release branch
-        if: github.ref != 'refs/heads/main'
-        run: |
-          echo "::error::Publish Extension workflow must run on main (current ref: $GITHUB_REF)"
-          exit 1
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Check pending changesets
-        id: pending
-        run: |
-          if find .changeset -maxdepth 1 -type f -name '*.md' ! -name 'README.md' | grep -q .; then
-            echo "has_changesets=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changesets=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: pnpm/action-setup@v6
-        if: steps.pending.outputs.has_changesets == 'true'
-      - uses: actions/setup-node@v7
-        if: steps.pending.outputs.has_changesets == 'true'
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Install dependencies for versioning
-        if: steps.pending.outputs.has_changesets == 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Create or update version PR
-        if: steps.pending.outputs.has_changesets == 'true'
-        uses: changesets/action@v1
-        with:
-          version: pnpm changeset:version
-          title: 'chore: 发布新版本'
-          commit: 'chore: 发布新版本'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Check release readiness
-        id: check
-        run: |
-          if [[ "${{ steps.pending.outputs.has_changesets }}" == "true" ]]; then
-            echo "Pending changesets handled via version PR. Skipping publish."
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          version=$(node -p "require('./package.json').version")
-          tag="v$version"
-
-          if ! node scripts/changelog.mjs has "$version"; then
-            echo "No CHANGELOG.md entry for $version. Skipping publish."
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
-            echo "Tag $tag already exists. Skipping publish."
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "Ready to publish $tag"
-          echo "should_release=true" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  package:
-    name: Build and Package VSIX
-    needs: prepare
-    if: needs.prepare.outputs.should_release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint && pnpm typecheck && pnpm test
-      - run: pnpm ext:package --out paseo-for-vscode.vsix
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vsix
-          path: paseo-for-vscode.vsix
-          if-no-files-found: error
-
-  marketplace:
-    name: Publish to VS Code Marketplace
-    needs: [prepare, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - &checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - &download
-        uses: actions/download-artifact@v8
+      - uses: changesets/action@v2
+        id: changesets
         with:
-          name: vsix
-      - run: pnpm ext:publish paseo-for-vscode.vsix --oidc --skip-duplicate
+          version-script: pnpm version:packages
+          pr-title: 'chore: 发布新版本'
+          commit-message: 'chore: 发布新版本'
+          create-github-releases: false
+          push-git-tags: false
+      - name: Summarize version PR
+        env:
+          PR: ${{ steps.changesets.outputs.pr-number }}
+        run: |
+          if [[ -n "$PR" ]]; then
+            echo "Version PR [#$PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR) is ready for review." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No pending version changes. Include a changeset with the next feature or fix." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-  open-vsx:
-    name: Publish to Eclipse Open VSX
-    needs: [prepare, package]
+  release:
+    name: Check version and publish GitHub Release
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency: release-main
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      sha256: ${{ steps.publish.outputs.sha256 }}
     steps:
-      - *checkout
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect version bump
+        id: bump
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(jq -er .version package.json)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            previous=$(git show "$BEFORE:package.json" | jq -er .version)
+            if [[ "$version" == "$previous" ]]; then
+              echo "Version $version is unchanged. Publishing starts when the version PR is merged." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            echo "Tag v$version already exists. Skipping publication." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! node scripts/changelog.mjs has "$version"; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "No release notes for $version. Merge the version PR before publishing." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Missing release notes for $version in CHANGELOG.md"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v6
+        if: steps.bump.outputs.version
       - uses: actions/setup-node@v7
+        if: steps.bump.outputs.version
         with:
           node-version: 24
           cache: pnpm
+      - name: Verify and package VSIX
+        if: steps.bump.outputs.version
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git submodule update --init upstream/paseo
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm ext:package --out "paseo-for-vscode-$VERSION.vsix"
+      - name: Publish VSIX to GitHub Releases
+        id: publish
+        if: steps.bump.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          vsix="paseo-for-vscode-$VERSION.vsix"
+          node scripts/changelog.mjs extract "$VERSION" > "$RUNNER_TEMP/notes.md"
+          echo "sha256=$(sha256sum "$vsix" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          gh release create "v$VERSION" "$vsix" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+  marketplace:
+    name: Publish to VS Code Marketplace
+    needs: release
+    if: needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - *pnpm
+      - *node
+      - *install
+      - &download
+        name: Download and verify the GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+          echo "$SHA256  $VSIX" | sha256sum --check
+      - run: pnpm ext:publish "$VSIX" --oidc --skip-duplicate
+
+  open-vsx:
+    name: Publish to Eclipse Open VSX
+    needs: release
+    if: needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    env:
+      VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
       - *install
       - *download
       - name: Publish VSIX
@@ -154,42 +167,4 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           : "${OVSX_PAT:?Configure the OVSX_PAT repository secret}"
-          pnpm exec ovsx publish paseo-for-vscode.vsix --skip-duplicate
-
-  github-release:
-    name: Publish to GitHub Releases
-    needs: [prepare, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - *checkout
-      - *download
-      - name: Publish versioned VSIX
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          asset="paseo-for-vscode-${RELEASE_VERSION}.vsix"
-          notes_file="$(mktemp)"
-          trap 'rm -f "$notes_file"' EXIT
-
-          node scripts/changelog.mjs extract "$RELEASE_VERSION" > "$notes_file"
-          mv paseo-for-vscode.vsix "$asset"
-
-          if ! release=$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>&1); then
-            if [[ "$release" != "release not found" ]]; then
-              echo "$release" >&2
-              exit 1
-            fi
-            gh release create "$RELEASE_TAG" "$asset" --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes-file "$notes_file"
-          elif jq -e '.isDraft' <<< "$release" > /dev/null; then
-            echo "::error::Review the existing draft for $RELEASE_TAG before retrying."
-            exit 1
-          elif jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" > /dev/null; then
-            echo "$asset already published. Skipping upload."
-          else
-            gh release upload "$RELEASE_TAG" "$asset"
-          fi
+          pnpm exec ovsx publish "$VSIX" --skip-duplicate
