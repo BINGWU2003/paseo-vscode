@@ -20,6 +20,9 @@ export function adapt(app) {
     ['metro.config.cjs', 'process.env.PASEO_WEB_PLATFORM'],
     ['src/runtime/websocket-factory.web.ts', 'createAppWebSocketFactory'],
     ['src/runtime/host-runtime.ts', '__PASEO_INITIAL_DAEMON_CONNECTION__'],
+    ['src/attachments/workspace-file.ts', 'createWorkspaceFileAttachment'],
+    ['src/composer/focused-chat-target.ts', 'resolveFocusedChatTarget'],
+    ['src/stores/draft-store/index.ts', 'attachWorkspaceFile'],
   ]) {
     if (!readFileSync(join(app, file), 'utf8').includes(marker))
       throw new Error(`Missing upstream integration point: ${file}`)
@@ -33,9 +36,106 @@ export function adapt(app) {
     ['window.open(url, "_blank", "noopener,noreferrer");', 'openExternal(url);'],
   ])
   patch('src/screens/workspace/workspace-screen.tsx', [
-    ['import { useWorkspaceFileActions }', 'import { openEditor } from "@/vscode/editor";\nimport { useWorkspaceFileActions }'],
+    ['import { useWorkspaceFileActions }', [
+      'import { createWorkspaceFileAttachment } from "@/attachments/workspace-file";',
+      'import { resolveFocusedChatTarget } from "@/composer/focused-chat-target";',
+      'import { buildDraftStoreKey } from "@/stores/draft-keys";',
+      'import { useDraftStore } from "@/stores/draft-store";',
+      'import { openEditor } from "@/vscode/editor";',
+      'import { registerComposerInsert } from "@/vscode/insert";',
+      'import { useWorkspaceFileActions }',
+    ].join('\n')],
+    ['  const workspaceDirectory = workspaceDescriptor?.workspaceDirectory || null;', [
+      '  const workspaceDirectory = workspaceDescriptor?.workspaceDirectory || null;',
+      '  const hasVscodeChatTarget = useWorkspaceLayoutStore((state) => {',
+      '    const layout = state.layoutByWorkspace[workspaceKey];',
+      '    if (!layout) return false;',
+      '    return Boolean(resolveFocusedChatTarget({ serverId: normalizedServerId, layout }))',
+      '      || collectAllTabs(layout.root).some((tab) => tab.target.kind === "agent" || tab.target.kind === "draft");',
+      '  });',
+      '  useEffect(() => {',
+      '    if (!isRouteFocused || !hasVscodeChatTarget) return;',
+      '    return registerComposerInsert(workspaceDirectory, async (attachments) => {',
+      '      const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];',
+      '      let target = resolveFocusedChatTarget({ serverId: normalizedServerId, layout });',
+      '      if (!target && layout) {',
+      '        for (const tab of collectAllTabs(layout.root)) {',
+      '          if (tab.target.kind === "agent") {',
+      '            target = { tabId: tab.tabId, draftKey: buildDraftStoreKey({ serverId: normalizedServerId, agentId: tab.target.agentId }) };',
+      '            break;',
+      '          }',
+      '          if (tab.target.kind === "draft") {',
+      '            target = { tabId: tab.tabId, draftKey: buildDraftStoreKey({ serverId: normalizedServerId, agentId: tab.tabId, draftId: tab.target.draftId }) };',
+      '            break;',
+      '          }',
+      '        }',
+      '      }',
+      '      if (!target || !attachments.length) return false;',
+      '      for (const item of attachments) {',
+      '        await useDraftStore.getState().attachWorkspaceFile({',
+      '          draftKey: target.draftKey,',
+      '          attachment: createWorkspaceFileAttachment(item),',
+      '        });',
+      '      }',
+      '      revealWorkspaceTab(workspaceKey, target.tabId);',
+      '      return true;',
+      '    });',
+      '  }, [hasVscodeChatTarget, isRouteFocused, normalizedServerId, workspaceDirectory, workspaceKey]);',
+    ].join('\n')],
     ['      openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),', '      openEditor(workspaceDirectory, location, () => openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),'],
     ['        parentTabId: input.parentTabId,\n      });\n    },\n    [openInSidePane, workspaceKey],', '        parentTabId: input.parentTabId,\n      }));\n    },\n    [openInSidePane, workspaceKey, workspaceDirectory],'],
+  ])
+  patch('src/composer/attachments/compact-tray.tsx', [
+    ['import { getWorkspaceFileAttachmentKey }', 'import { formatLineRange } from "@/vscode/editor";\nimport { getWorkspaceFileAttachmentKey }'],
+    [[
+      '      // The path is for the list; beside the name a chip shows only what kind of file it is.',
+      '      type: kind.type === "file" ? kind.fileType : "",',
+      '      kind,',
+      '      open: null,',
+    ].join('\n'), [
+      '      type: (attachment.selection.kind === "line_range" ? formatLineRange(attachment.selection.startLine, attachment.selection.endLine) : "") || (kind.type === "file" ? kind.fileType : ""),',
+      '      kind,',
+      '      open: call,',
+    ].join('\n')],
+  ])
+  patch('src/composer/actions.ts', [
+    ['import type { SelectedFile }', 'import { openWorkspaceFile } from "@/vscode/editor";\nimport type { SelectedFile }'],
+    ['  if (input.attachment.kind === "file" || input.attachment.kind === "workspace_file") {\n    return;\n  }', [
+      '  if (input.attachment.kind === "workspace_file") {',
+      '    const { path, selection } = input.attachment;',
+      '    openWorkspaceFile(selection.kind === "line_range"',
+      '      ? { path, lineStart: selection.startLine, lineEnd: selection.endLine }',
+      '      : { path });',
+      '    return;',
+      '  }',
+      '  if (input.attachment.kind === "file") {',
+      '    return;',
+      '  }',
+    ].join('\n')],
+  ])
+  patch('src/components/message-attachments.tsx', [
+    ['import { getSentWorkspaceFileSubtitle }', 'import { formatLineRange, openWorkspaceFile, parseWorkspaceFileSubtitle } from "@/vscode/editor";\nimport { getSentWorkspaceFileSubtitle }'],
+    [[
+      '  if (path) {',
+      '    const kind = fileKind(pill.title);',
+      '    const type = kind.type === "file" ? kind.fileType : "";',
+      '    return contentEntry({ key, content: { ...pill, subtitle: path }, type, kind, ...closed });',
+      '  }',
+    ].join('\n'), [
+      '  if (path) {',
+      '    const kind = fileKind(pill.title);',
+      '    const parsed = parseWorkspaceFileSubtitle(path);',
+      '    const type = formatLineRange(parsed.lineStart, parsed.lineEnd) || (kind.type === "file" ? kind.fileType : "");',
+      '    return contentEntry({',
+      '      key,',
+      '      content: { ...pill, subtitle: path },',
+      '      type,',
+      '      kind,',
+      '      ...closed,',
+      '      open: { type: "call", run: () => openWorkspaceFile(parsed) },',
+      '    });',
+      '  }',
+    ].join('\n')],
   ])
   patch('src/app/index.tsx', [
     ['const isDesktop =', [

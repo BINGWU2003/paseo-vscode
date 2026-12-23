@@ -1,25 +1,87 @@
 import type { ExtensionContext, Webview, WebviewPanel, WebviewView } from 'vscode'
+import type { InsertReferenceOptions, ReferenceItem } from './reference'
+import { randomUUID } from 'node:crypto'
 import process from 'node:process'
-import { commands, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
+import { commands, Range, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
 import { createBridge, discoverEndpoint } from './daemon'
 import { resolveEditorFile } from './editor'
 import { openExternal } from './external'
 import { renderHtml } from './html'
+import { buildEditorReferences, buildFileUriReferences } from './reference'
+import { resolveInsertTarget } from './target'
 
 const endpoint = () => discoverEndpoint(workspace.getConfiguration('paseo').get('endpoint', ''))
 const key = (address: string) => `paseo.password:${address}`
 
+interface ViewEntry {
+  render: () => Promise<void>
+  dispose: () => void
+  visible: () => boolean
+  composerReady: boolean
+  failed: boolean
+  insert: (items: ReferenceItem[]) => Promise<boolean>
+}
+
 export function activate(context: ExtensionContext) {
   const root = Uri.joinPath(context.extensionUri, 'dist', 'web')
-  const views = new Map<Webview, { render: () => Promise<void>, dispose: () => void }>()
+  const views = new Map<Webview, ViewEntry>()
   let panel: WebviewPanel | undefined
+  let sidebar: Webview | undefined
+  let active: Webview | undefined
 
   function attach(owner: WebviewPanel | WebviewView) {
     const view = owner.webview
+    if (owner !== panel)
+      sidebar = view
+    if (owner.visible)
+      active = view
     view.options = { enableScripts: true, localResourceRoots: [root] }
     let generation = 0
     let bridge: ReturnType<typeof createBridge> | undefined
+    const pendingInserts = new Map<string, (inserted: boolean) => void>()
+    const visibility = 'onDidChangeVisibility' in owner
+      ? owner.onDidChangeVisibility(() => {
+          if (owner.visible)
+            active = view
+        })
+      : undefined
+    const entry: ViewEntry = {
+      render,
+      dispose,
+      visible: () => owner.visible,
+      composerReady: false,
+      failed: false,
+      insert(items) {
+        return new Promise<boolean>((resolve) => {
+          const id = randomUUID()
+          const timeout = setTimeout(() => finish(false), 5000)
+          function finish(inserted: boolean) {
+            clearTimeout(timeout)
+            pendingInserts.delete(id)
+            resolve(inserted)
+          }
+          pendingInserts.set(id, finish)
+          void Promise.resolve(view.postMessage({ type: 'insertReference', id, items })).then(
+            (posted) => {
+              if (!posted)
+                finish(false)
+            },
+            () => finish(false),
+          )
+        })
+      },
+    }
     const listener = view.onDidReceiveMessage(async (message) => {
+      if (message?.type === 'composerReady') {
+        if (typeof message.ready === 'boolean')
+          entry.composerReady = message.ready
+        return
+      }
+      if (message?.type === 'insertResult') {
+        if (typeof message.id === 'string')
+          pendingInserts.get(message.id)?.(message.inserted === true)
+        return
+      }
       if (message?.type === 'openExternal') {
         await openExternal(message.url)
         return
@@ -37,9 +99,19 @@ export function activate(context: ExtensionContext) {
             viewColumn: owner === panel ? ViewColumn.Beside : ViewColumn.Active,
           })
           if (Number.isSafeInteger(message.line) && message.line > 0) {
-            const range = editor.document.lineAt(Math.min(editor.document.lineCount, message.line) - 1).range
-            editor.selection = new Selection(range.start, range.start)
-            editor.revealRange(range)
+            const startLine = Math.min(editor.document.lineCount, message.line) - 1
+            const start = editor.document.lineAt(startLine).range.start
+            if (Number.isSafeInteger(message.endLine) && message.endLine >= message.line) {
+              const endLine = Math.min(editor.document.lineCount, message.endLine) - 1
+              const end = editor.document.lineAt(endLine).range.end
+              editor.selection = new Selection(start, end)
+              editor.revealRange(new Range(start, end))
+            }
+            else {
+              const range = editor.document.lineAt(startLine).range
+              editor.selection = new Selection(range.start, range.start)
+              editor.revealRange(range)
+            }
           }
           opened = true
         }
@@ -52,6 +124,11 @@ export function activate(context: ExtensionContext) {
     })
     const cleanup = () => {
       generation++
+      entry.composerReady = false
+      entry.failed = false
+      for (const finish of [...pendingInserts.values()])
+        finish(false)
+      pendingInserts.clear()
       bridge?.dispose()
       bridge = undefined
     }
@@ -82,22 +159,29 @@ export function activate(context: ExtensionContext) {
       catch (error) {
         if (generation !== current)
           return
+        entry.failed = true
         view.html = '<p>Paseo could not start. Check the endpoint and use Paseo: Reconnect.</p>'
         void window.showErrorMessage(String(error))
       }
     }
-    const dispose = () => {
+    function dispose() {
       cleanup()
+      visibility?.dispose()
       listener.dispose()
       views.delete(view)
+      if (sidebar === view)
+        sidebar = undefined
+      if (active === view)
+        active = undefined
       if (owner === panel)
         panel = undefined
     }
-    views.set(view, { render, dispose })
+    views.set(view, entry)
     owner.onDidDispose(dispose)
     return render()
   }
 
+  const open = () => commands.executeCommand('paseo.chat.focus')
   const refresh = () => Promise.all(Array.from(views.values(), view => view.render()))
   async function setPassword(clear: boolean) {
     const address = await endpoint()
@@ -118,7 +202,7 @@ export function activate(context: ExtensionContext) {
     window.registerWebviewViewProvider('paseo.chat', { resolveWebviewView: attach }, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    commands.registerCommand('paseo.open', () => commands.executeCommand('paseo.chat.focus')),
+    commands.registerCommand('paseo.open', open),
     commands.registerCommand('paseo.editor', () => {
       if (panel)
         return panel.reveal()
@@ -127,7 +211,52 @@ export function activate(context: ExtensionContext) {
         light: Uri.joinPath(context.extensionUri, 'res', 'icon-light.svg'),
         dark: Uri.joinPath(context.extensionUri, 'res', 'icon-dark.svg'),
       }
+      active = panel.webview
+      panel.onDidChangeViewState((event) => {
+        if (event.webviewPanel.active)
+          active = event.webviewPanel.webview
+      })
       return attach(panel)
+    }),
+    commands.registerCommand('paseo.insert', async (arg?: unknown, selectedUris?: unknown[]) => {
+      let items: ReferenceItem[]
+      try {
+        const activeEditor = window.activeTextEditor
+        const isActiveEditorContext = !Array.isArray(selectedUris)
+          && arg instanceof Uri
+          && activeEditor?.document.uri.toString() === arg.toString()
+        const uris = Array.isArray(selectedUris) && selectedUris.length > 0
+          ? selectedUris.filter((item): item is Uri => item instanceof Uri && item.scheme === 'file')
+          : arg instanceof Uri && arg.scheme === 'file' && !isActiveEditorContext
+            ? [arg]
+            : []
+        if (uris.length > 0) {
+          items = buildFileUriReferences(uris, uri => workspace.getWorkspaceFolder(uri as Uri)?.uri.fsPath)
+        }
+        else {
+          if (!activeEditor || activeEditor.document.uri.scheme !== 'file') {
+            void window.showInformationMessage('Select a local file first.')
+            return
+          }
+          const options: InsertReferenceOptions | undefined = typeof arg === 'object' && arg !== null && !(arg instanceof Uri)
+            ? arg as InsertReferenceOptions
+            : undefined
+          const root = workspace.getWorkspaceFolder(activeEditor.document.uri)?.uri.fsPath
+          items = buildEditorReferences(activeEditor, root, options)
+        }
+      }
+      catch (error) {
+        void window.showInformationMessage(error instanceof Error ? error.message : 'Select a local file first.')
+        return
+      }
+      const target = await resolveInsertTarget(views, active, open, () => sidebar)
+      const entry = target && views.get(target)
+      if (!entry || !entry.visible() || !entry.composerReady) {
+        void window.showInformationMessage('Wait for a Paseo chat input to load and try again.')
+        return
+      }
+      if (!await entry.insert(items))
+        void window.showWarningMessage('Could not add the reference. Reopen the Paseo chat and try again.')
     }),
     commands.registerCommand('paseo.refresh', refresh),
     commands.registerCommand('paseo.setPassword', () => setPassword(false)),

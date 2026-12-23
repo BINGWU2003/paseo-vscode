@@ -29,6 +29,7 @@ The extension uses the first available address in this order.
 Only TCP loopback addresses on the workspace host are supported. Wildcard listeners map to loopback. Other hosts, Relay, Unix sockets, and Windows named pipes are unsupported. If the connection drops, check the daemon and port on the workspace host, then run `Paseo: Reconnect`.
 
 - **Workspace selection.** Paseo opens the first folder that exactly matches an existing workspace or Git worktree. It checks folders in VS Code workspace order and uses its usual startup flow if none match.
+- **File and selection references.** Press `Ctrl+Alt+M` in a local file editor, or right-click in the editor or Explorer and select **Paseo: Reference File or Selection**, to attach the file or selected lines directly to the active Paseo chat input. Clicking a workspace file attachment jumps back to the file and selected lines in VS Code.
 - **File links.** Chat links open workspace files in VS Code when possible. Files outside the workspace and inaccessible files fall back to Paseo's preview.
 - **Web links.** VS Code opens HTTP and HTTPS links, including GitHub pull requests and documentation, in your browser.
 

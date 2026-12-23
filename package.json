@@ -70,6 +70,12 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "paseo.insert",
+        "category": "Paseo",
+        "title": "Reference File or Selection",
+        "icon": "$(mention)"
+      },
+      {
         "command": "paseo.refresh",
         "category": "Paseo",
         "title": "Reconnect",
@@ -86,6 +92,16 @@
         "title": "Forget Daemon Password"
       }
     ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+m",
+        "command": "paseo.insert",
+        "when": "editorTextFocus && resourceScheme == file",
+        "args": {
+          "omitCursorLine": true
+        }
+      }
+    ],
     "menus": {
       "view/title": [
         {
@@ -96,6 +112,20 @@
         {
           "command": "paseo.editor",
           "when": "view == paseo.chat",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "paseo.insert",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "paseo.insert",
+          "when": "explorerResourceScheme == file && !explorerResourceIsFolder",
           "group": "navigation"
         }
       ]

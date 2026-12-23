@@ -84,3 +84,73 @@ it('routes socket events by ID and serializes just the selected bytes of a binar
   expect(socket.readyState).toBe(3)
   expect(receive).toHaveBeenCalledTimes(1)
 })
+
+it('resolves workspace paths and bridges composer file and selection attachments', async () => {
+  const postMessage = stubWebview()
+  const host = new EventTarget()
+  vi.stubGlobal('window', host)
+  const { registerComposerInsert, resolveWorkspacePath, toAttachments } = await import('../webview/vscode/insert')
+
+  expect(resolveWorkspacePath({ fsPath: 'D:\\Code\\app\\src\\index.ts', relativePath: 'src/index.ts' }, 'd:/code/app/', true)).toBe('src/index.ts')
+  expect(resolveWorkspacePath({ fsPath: '/Code/app/src/index.ts', relativePath: 'fallback.ts' }, '/code/app', false)).toBe('fallback.ts')
+  expect(toAttachments([
+    { fsPath: '/repo/src/a.ts', relativePath: 'src/a.ts' },
+    { fsPath: '/repo/src/b.ts', relativePath: 'src/b.ts', startLine: 10, endLine: 20 },
+  ], '/repo', false)).toEqual([
+    { path: 'src/a.ts', selection: { kind: 'whole_file' } },
+    { path: 'src/b.ts', selection: { kind: 'line_range', startLine: 10, endLine: 20 } },
+  ])
+
+  const received: unknown[] = []
+  const unregister = registerComposerInsert('/repo', async (attachments) => {
+    received.push(attachments)
+    return true
+  })
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: true })
+
+  host.dispatchEvent(new MessageEvent('message', {
+    data: {
+      type: 'insertReference',
+      id: 'req-1',
+      items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts', startLine: 3, endLine: 8 }],
+    },
+  }))
+  await expect.poll(() => postMessage.mock.calls.at(-1)?.[0]).toEqual({ type: 'insertResult', id: 'req-1', inserted: true })
+  expect(received).toEqual([[{ path: 'src/index.ts', selection: { kind: 'line_range', startLine: 3, endLine: 8 } }]])
+
+  unregister()
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: false })
+  host.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'insertReference', id: 'req-2', items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts' }] },
+  }))
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', id: 'req-2', inserted: false })
+})
+
+it('formats line ranges, parses sent subtitles, and opens workspace file chips with endLine', async () => {
+  const postMessage = stubWebview()
+  const host = new EventTarget()
+  vi.stubGlobal('window', host)
+  const { formatLineRange, openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../webview/vscode/editor')
+  const { registerComposerInsert } = await import('../webview/vscode/insert')
+
+  expect(formatLineRange(18, 27)).toBe('L18-27')
+  expect(formatLineRange(18, 18)).toBe('L18')
+  expect(formatLineRange(undefined, undefined)).toBe('')
+  expect(parseWorkspaceFileSubtitle('src/reference.ts · 18-27')).toEqual({
+    path: 'src/reference.ts',
+    lineStart: 18,
+    lineEnd: 27,
+  })
+  expect(parseWorkspaceFileSubtitle('src/reference.ts')).toEqual({ path: 'src/reference.ts' })
+
+  const unregister = registerComposerInsert('/repo', async () => true)
+  openWorkspaceFile({ path: 'src/reference.ts', lineStart: 18, lineEnd: 27 })
+  expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'openFile',
+    root: '/repo',
+    path: 'src/reference.ts',
+    line: 18,
+    endLine: 27,
+  }))
+  unregister()
+})
