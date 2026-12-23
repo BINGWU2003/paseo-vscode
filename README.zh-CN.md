@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-在 VS Code 扩展面板中搜索 `BINGWU2003.paseo-vscode` 并安装。使用 WSL 或 Remote SSH 时，扩展和 Daemon 都应安装在工作区所在的环境。
+在 VS Code 扩展面板中搜索 `BINGWU2003.paseo-for-vscode` 并安装。使用 WSL 或 Remote SSH 时，扩展和 Daemon 都应安装在工作区所在的环境。
 
 如果工作区主机上还没有运行 Daemon，可以通过命令行安装并启动。
 

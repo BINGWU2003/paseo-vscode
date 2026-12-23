@@ -34,5 +34,5 @@ jobs:
       - run: pnpm ext:package
       - uses: actions/upload-artifact@v7
         with:
-          name: paseo-vscode
+          name: paseo-for-vscode
           path: '*.vsix'

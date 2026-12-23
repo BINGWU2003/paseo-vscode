@@ -29,11 +29,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck && pnpm test
-      - run: pnpm ext:package --out paseo-vscode.vsix
+      - run: pnpm ext:package --out paseo-for-vscode.vsix
       - uses: actions/upload-artifact@v7
         with:
           name: vsix
-          path: paseo-vscode.vsix
+          path: paseo-for-vscode.vsix
           if-no-files-found: error
 
   marketplace:
@@ -56,7 +56,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: vsix
-      - run: pnpm ext:publish paseo-vscode.vsix --oidc --skip-duplicate
+      - run: pnpm ext:publish paseo-for-vscode.vsix --oidc --skip-duplicate
 
   open-vsx:
     name: Publish to Eclipse Open VSX
@@ -73,7 +73,7 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           : "${OVSX_PAT:?Configure the OVSX_PAT repository secret}"
-          pnpm exec ovsx publish paseo-vscode.vsix --skip-duplicate
+          pnpm exec ovsx publish paseo-for-vscode.vsix --skip-duplicate
 
   github-release:
     name: Publish to GitHub Releases
@@ -89,8 +89,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="$GITHUB_REF_NAME"
-          asset="paseo-vscode-${tag#v}.vsix"
-          mv paseo-vscode.vsix "$asset"
+          asset="paseo-for-vscode-${tag#v}.vsix"
+          mv paseo-for-vscode.vsix "$asset"
 
           if ! release=$(gh release view "$tag" --json isDraft,assets 2>&1); then
             if [[ "$release" != "release not found" ]]; then

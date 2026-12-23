@@ -6,7 +6,7 @@ Use the official [Paseo](https://github.com/getpaseo/paseo) web client in the VS
 
 ## Quick start
 
-Search for `BINGWU2003.paseo-vscode` in the Extensions view and install it. With WSL or Remote SSH, install the extension and run the daemon in the environment that hosts your workspace.
+Search for `BINGWU2003.paseo-for-vscode` in the Extensions view and install it. With WSL or Remote SSH, install the extension and run the daemon in the environment that hosts your workspace.
 
 If the daemon is not running yet, you can install and start it from a terminal on the workspace host.
 
