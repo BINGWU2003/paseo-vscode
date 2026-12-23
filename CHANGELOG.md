@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.0
+
+### Minor Changes
+
+- [#8](https://github.com/BINGWU2003/paseo-vscode/pull/8) [`ebc292c`](https://github.com/BINGWU2003/paseo-vscode/commit/ebc292c3c5769a70e2ddc7e27b9795e76d29ffcb) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 可通过侧边栏顶部的文件夹加号按钮或 `Paseo: Add Project` 命令添加项目。对于尚未添加到 Paseo 的工作区目录，默认先询问，也可将 `paseo.autoOpenWorkspace` 设为 `always` 自动添加或 `never` 仅手动添加。
+
 ## 0.2.0
 
 ### Minor Changes
