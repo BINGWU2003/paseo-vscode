@@ -21,7 +21,7 @@ paseo daemon start
 
 扩展依次读取 `paseo.endpoint`、`PASEO_VSCODE_ENDPOINT`、Paseo 主目录中 `config.json` 的 `daemon.listen`，默认使用 `127.0.0.1:6767`。支持本机 TCP 回环地址。监听所有网卡的配置会映射到回环地址。当前版本不代理其他主机、Relay、Unix Socket 或 Windows 命名管道。
 
-工作区路径与已有 Paseo 工作区或 worktree 完全一致时优先打开它。多根工作区按 VS Code 目录顺序匹配。没有匹配项时沿用 Paseo 的启动流程。在本地文件编辑器中按 `Ctrl+Alt+P`，或在编辑器/资源管理器右键选择 **Paseo: Reference File or Selection**，即可将当前文件或选中的代码行快速附加到 Paseo 对话输入框；点击附件胶囊可跳回 VS Code 对应文件及行范围。聊天中的默认文件链接优先在 VS Code 中打开，工作区外的路径和读取失败的文件回退到 Paseo 预览。
+工作区路径与已有 Paseo 工作区或 worktree 完全一致时优先打开它。多根工作区按 VS Code 目录顺序匹配。没有匹配项时沿用 Paseo 的启动流程。在本地文件编辑器中按 `Ctrl+Alt+M`，或在编辑器/资源管理器右键选择 **Paseo: Reference File or Selection**，即可将当前文件或选中的代码行快速附加到 Paseo 对话输入框；点击附件胶囊可跳回 VS Code 对应文件及行范围。聊天中的默认文件链接优先在 VS Code 中打开，工作区外的路径和读取失败的文件回退到 Paseo 预览。
 
 GitHub、文档等 HTTP 和 HTTPS 外链由 VS Code 交给浏览器打开。若连接中断，请在工作区主机上检查 Daemon 和端口，再运行 `Paseo: Reconnect`。
 
