@@ -1,14 +1,14 @@
 # 发布 Paseo for VS Code
 
-[发布工作流](../.github/workflows/release.yml)在推送与 `package.json` 版本对应的 `v*` 标签时运行。合并 PR 或删除标签不会发布。GitHub Releases 和两个扩展市场共用同一份 VSIX，扩展标识为 `BINGWU2003.paseo-for-vscode`。
+[发布工作流](../.github/workflows/release.yml)基于 Changesets 管理版本号与 `CHANGELOG.md`，在推送到 `main` 分支（或手动触发 `workflow_dispatch`）时自动运行。GitHub Releases 和两个扩展市场共用同一份 VSIX，扩展标识为 `BINGWU2003.paseo-for-vscode`。
 
 ## 首次配置
 
-### GitHub Releases
+### GitHub Actions 与 GitHub Releases
 
-工作流使用 GitHub Actions 自动提供的 `GITHUB_TOKEN`，仅为创建 Release 的任务授予 `contents: write` 权限。无需额外配置密钥或手动创建 Release。
-
-以 `v0.1.0` 为例，工作流会根据已有标签创建 Release，使用 GitHub 自动生成更新日志，并在 **Assets** 中提供 `paseo-for-vscode-0.1.0.vsix`。下载后可以在 VS Code 命令面板运行 `Extensions: Install from VSIX...` 安装。
+1. 在仓库 **Settings → Actions → General → Workflow permissions** 中，保持默认权限为只读（`Read repository contents and packages permissions`），并勾选 **Allow GitHub Actions to create and approve pull requests**，使 `changesets/action` 能够使用内置 `GITHUB_TOKEN` 创建与更新发版 PR。
+2. 工作流仅为准备发版 PR 的任务授予 `contents: write` 与 `pull-requests: write`，仅为创建 Release 的任务授予 `contents: write`。无需配置额外 PAT。
+3. 发版时，工作流会从 `CHANGELOG.md` 提取对应版本的更新说明，自动创建 `vX.Y.Z` 标签与 GitHub Release，并在 **Assets** 中上传 `paseo-for-vscode-X.Y.Z.vsix`。下载后可在 VS Code 命令面板运行 `Extensions: Install from VSIX...` 安装。
 
 ### Visual Studio Marketplace
 
@@ -32,19 +32,38 @@
 
 ## 发布一个版本
 
-确认两个市场都已配置好。将版本号修改和本次要发布的改动合并到 `main`，等待 CI 通过。首次发布沿用 `package.json` 中的 `0.1.0`，后续每次发布先递增版本号。
+### 1. 记录变更集（按需）
 
-以下 PowerShell 命令以首次发布为例。先确认远程 `main` 最新提交就是已通过 CI 的版本，再推送标签。最后一条命令会开始公开发布。
+对于需要发版的功能或修复，在开发分支上运行：
 
 ```powershell
-git fetch origin main
-git log -1 --oneline origin/main
-git tag v0.1.0 origin/main
-git push origin refs/tags/v0.1.0
+pnpm changeset
 ```
 
-在 [Actions](https://github.com/BINGWU2003/paseo-vscode/actions/workflows/release.yml) 查看结果。工作流检查标签、运行 lint、类型检查和单元测试，随后打包一次。三个发布任务各自下载 `vsix` 产物并独立上传。请限制发布标签的创建权限，并审核发布工作流的改动。
+按提示选择版本递增类型（`patch` / `minor` / `major`）并填写面向用户的简体中文变更说明，将生成的 `.changeset/*.md` 文件随 PR 一并提交。纯文档、CI 或内部调整可不添加 changeset，CI 不会拦截。
 
-若某个渠道失败，其他渠道仍可能已经公开。排除故障后，在原运行中选择 **Re-run failed jobs**。两个市场会跳过已发布的同版本。GitHub 任务会保留已有 Release 的说明和同名安装包，仅补传缺失的 VSIX。如果同一标签已有草稿，任务会停止，请先检查草稿再重试。若要更改已公开的包内容，请递增版本并推送新标签。
+### 2. 合并自动生成的版本 PR
 
-发布完成后，在 [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases) 核对安装包和更新日志，在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=BINGWU2003.paseo-for-vscode) 和 [Open VSX](https://open-vsx.org/extension/BINGWU2003/paseo-for-vscode) 核对版本和图标。市场审核和索引可能需要一些时间。
+包含 `.changeset/*.md` 的 PR 合入 `main` 后，[发布工作流](../.github/workflows/release.yml)会自动创建或更新名为 `chore: 发布新版本` 的 PR，其中包含：
+
+- 更新后的 `package.json` 版本号；
+- 由 `@changesets/changelog-github` 生成的 `CHANGELOG.md`（自动附带 PR/提交链接与作者）；
+- 已消费并清理的 `.changeset/*.md`。
+
+> 注意：由于该 PR 由内置 `GITHUB_TOKEN` 创建，GitHub 不会自动为其触发 `CI` 工作流；请直接核对版本号与 `CHANGELOG.md` 内容后合并。合并后发布工作流会在打包前完整执行 `lint`、类型检查与单元测试。
+
+### 3. 自动打包与发布
+
+合并 `chore: 发布新版本` PR 后，`main` 上不再存在待消费的 changeset，且 `CHANGELOG.md` 包含新版本段落、远端尚未存在对应 `vX.Y.Z` 标签。工作流会自动执行：
+
+1. 运行 `pnpm lint`、`pnpm typecheck` 与 `pnpm test`；
+2. 打包单份包含 `CHANGELOG.md` 的 VSIX 产物；
+3. 并行发布到 Visual Studio Marketplace、Eclipse Open VSX，并在 GitHub Releases 创建 `vX.Y.Z` 标签与 Release。
+
+日常不含 changeset 且无待发布版本的提交合入 `main` 时，工作流会在准备阶段自动跳过，不会重复发包。
+
+## 故障恢复与核对
+
+在 [Actions](https://github.com/BINGWU2003/paseo-vscode/actions/workflows/release.yml) 查看运行结果。若某个发布渠道失败，其他渠道仍可能已经公开。排除故障后，在原运行中选择 **Re-run failed jobs**（若在打包阶段失败且尚未创建标签，也可在修复后于 `main` 分支手动触发 **Run workflow**）。两个市场会跳过已发布的同版本；GitHub 任务会保留已有 Release 的说明和同名安装包，仅补传缺失的 VSIX。如果同一标签已有草稿，任务会停止，请先检查草稿再重试。若要更改已公开的包内容，请通过新的 changeset 递增版本发布。
+
+发布完成后，在 [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases) 核对安装包与更新日志，在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=BINGWU2003.paseo-for-vscode) 和 [Open VSX](https://open-vsx.org/extension/BINGWU2003/paseo-for-vscode) 核对版本、图标与 **Changelog** 标签页。市场审核和索引可能需要一些时间。
