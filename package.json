@@ -19,6 +19,7 @@
   "icon": "res/icon.png",
   "files": [
     "LICENSE.md",
+    "CHANGELOG.md",
     "dist/**",
     "res/icon.png",
     "res/icon.svg",
@@ -154,11 +155,15 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src webview scripts test",
     "vscode:prepublish": "pnpm build",
+    "changeset": "changeset",
+    "changeset:version": "changeset version",
     "ext:package": "vsce package --no-dependencies --githubBranch main",
     "ext:publish": "vsce publish --packagePath"
   },
   "devDependencies": {
     "@antfu/eslint-config": "^6.7.3",
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.2.0",
     "@types/node": "^25.0.3",
     "@types/vscode": "^1.97.0",
     "@types/ws": "^8.18.1",
