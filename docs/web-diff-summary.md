@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | 启动引导与资源重写 | `index.ts` | 在 `@expo/metro-runtime` 后立即引入 `./src/vscode/bootstrap`，初始化宿主连接提示、重写 Metro 分包加载路径并阻止链接被重复打开 |
 | 外部网页链接 | `src/utils/open-external-url.ts` | 将 `window.open(...)` 替换为 `openExternal(url)`，经由扩展宿主安全打开浏览器 |
-| 新建对话引用插入 | `src/screens/new-workspace-screen.tsx` | 首次发送前，页面激活且聊天草稿加载完成后，按所选工作目录解析引用并追加到 `chatDraft`。终端模式和提交期间暂停接收引用 |
+| 新建对话引用插入 | `src/screens/new-workspace-screen.tsx` | 首次发送前，页面激活且聊天草稿加载完成后，按所选工作目录解析引用，追加到 `chatDraft` 并聚焦输入框。终端模式和提交期间暂停接收引用 |
 | 工作区引用插入与文件打开 | `src/screens/workspace/workspace-screen.tsx` | 页面和工作区均激活、布局加载完成后注册 `registerComposerInsert`。引用时优先复用对话或草稿，缺少目标时调用 `openWorkspaceDraftTab`，向草稿附加 `workspace_file` 并显示对应标签；包装 `openPreferredWorkspaceTarget`，先尝试通过 `openEditor` 在 VS Code 中打开，失败时回退 Paseo 内置文件预览 |
 | 输入框附件胶囊 | `src/composer/attachments/compact-tray.tsx`、`src/composer/actions.ts` | 为带行范围的 `workspace_file` 附件显示 `L<start>-<end>`（或 `L<line>`）标签并启用点击动作；点击 `workspace_file` 附件时调用 `openWorkspaceFile` 跳回 VS Code |
 | 已发送消息附件 | `src/components/message-attachments.tsx` | 解析已发送文件附件副标题中的行范围（`path · start-end`），展示行号标签并支持点击跳回 VS Code 对应文件与行范围 |

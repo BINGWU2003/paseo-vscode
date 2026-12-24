@@ -42,8 +42,8 @@ export function adapt(app) {
       'import { registerComposerInsert } from "@/vscode/insert";',
       'import { useAgentInputDraft }',
     ].join('\n')],
-    ['  const workspaceStart = forkDraftSetup ? "fork" : "fresh";', [
-      '  const workspaceStart = forkDraftSetup ? "fork" : "fresh";',
+    ['  const composerFocusRef = useRef<{ focus: () => void } | null>(null);', [
+      '  const composerFocusRef = useRef<{ focus: () => void } | null>(null);',
       '  const { isHydrated, setAttachments } = chatDraft;',
       '  useEffect(() => {',
       '    if (!isScreenFocused || isTerminalLaunch || !isHydrated || isPending || isSubmissionInFlight) return;',
@@ -52,6 +52,7 @@ export function adapt(app) {
       '        (attachments, item) => appendWorkspaceFileAttachment(attachments, createWorkspaceFileAttachment(item)),',
       '        current,',
       '      ));',
+      '      composerFocusRef.current?.focus();',
       '      return true;',
       '    });',
       '  }, [isScreenFocused, isTerminalLaunch, isHydrated, isPending, isSubmissionInFlight, workingDirectory, setAttachments]);',
