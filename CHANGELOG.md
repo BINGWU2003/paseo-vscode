@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.4
+
+### Patch Changes
+
+- [#17](https://github.com/BINGWU2003/paseo-vscode/pull/17) [`6a4b188`](https://github.com/BINGWU2003/paseo-vscode/commit/6a4b18806aa07a4f316c1ccb8cedee3e2c631cd0) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 修复了新建对话中按 `Ctrl+L` 引用文件或选中代码后，光标没有自动移到输入框的问题。
+
 ## 0.3.3
 
 ### Patch Changes
