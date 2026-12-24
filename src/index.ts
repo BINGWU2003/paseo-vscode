@@ -1,4 +1,5 @@
 import type { ExtensionContext, Webview, WebviewPanel, WebviewView } from 'vscode'
+import type { InsertView } from './insert'
 import type { AutoOpenWorkspace, ProjectTarget } from './projects'
 import type { ReferenceItem } from './reference'
 import { randomUUID } from 'node:crypto'
@@ -8,6 +9,7 @@ import { createBridge, discoverEndpoint } from './daemon'
 import { resolveEditorFile } from './editor'
 import { openExternal } from './external'
 import { renderHtml } from './html'
+import { insertReferences } from './insert'
 import { createWorkspaceSync, hostFolder } from './projects'
 import { buildEditorReferences, buildFileUriReferences } from './reference'
 import { resolveInsertTarget, resolveViewTarget } from './target'
@@ -21,14 +23,22 @@ function workspacePaths() {
   return (workspace.workspaceFolders ?? []).map(folder => hostFolder(folder.uri, authority)).filter((path): path is string => !!path)
 }
 
-interface ViewEntry {
+interface ViewEntry extends InsertView {
   render: () => Promise<void>
   dispose: () => void
-  visible: () => boolean
-  composerReady: boolean
-  projects?: ProjectTarget
   failed: boolean
-  insert: (items: ReferenceItem[]) => Promise<boolean>
+}
+
+async function chooseProject(current: string | null, alternatives: string[]) {
+  const choices = alternatives.map(folder => ({ label: 'Open File Project', description: folder, folder }))
+  if (current)
+    choices.push({ label: 'Use Current Paseo Project', description: current, folder: current })
+  const picked = await window.showQuickPick(choices, {
+    title: 'Paseo: Choose a project for the reference',
+    placeHolder: current ? 'File outside the current project. Choose a destination or press Esc to cancel.' : 'Files belong to multiple projects.',
+    matchOnDescription: true,
+  })
+  return picked?.folder
 }
 
 export function activate(context: ExtensionContext) {
@@ -37,6 +47,8 @@ export function activate(context: ExtensionContext) {
   let panel: WebviewPanel | undefined
   let sidebar: Webview | undefined
   let active: Webview | undefined
+  const pendingReferences = new Set<ReferenceItem[]>()
+  const folderOf = (path: string) => workspace.getWorkspaceFolder(Uri.file(path))?.uri.fsPath
   const syncProjects = createWorkspaceSync(async folder =>
     await window.showInformationMessage(`Add this workspace folder to Paseo? ${folder}`, 'Add', 'Skip') === 'Add')
 
@@ -60,10 +72,9 @@ export function activate(context: ExtensionContext) {
     const entry: ViewEntry = {
       render,
       dispose,
-      visible: () => owner.visible,
-      composerReady: false,
+      visible: () => views.has(view) && owner.visible,
       failed: false,
-      insert(items) {
+      insert(items, targetId) {
         return new Promise<boolean>((resolve) => {
           const id = randomUUID()
           const timeout = setTimeout(() => finish(false), 5000)
@@ -73,7 +84,7 @@ export function activate(context: ExtensionContext) {
             resolve(inserted)
           }
           pendingInserts.set(id, finish)
-          void Promise.resolve(view.postMessage({ type: 'insertReference', id, items })).then(
+          void Promise.resolve(view.postMessage({ type: 'insertReference', id, items, targetId })).then(
             (posted) => {
               if (!posted)
                 finish(false)
@@ -93,12 +104,16 @@ export function activate(context: ExtensionContext) {
           const target: ProjectTarget = {
             channel: id,
             serverId,
-            add: (folder, automatic, navigate) => view.postMessage({ type: 'addProject', channel: id, serverId, folder, automatic, navigate }),
+            canNavigate: message.canNavigate === true,
+            add: (folder, automatic, navigate, forReference) => view.postMessage({ type: 'addProject', channel: id, serverId, folder, automatic, navigate, forReference }),
           }
           entry.projects = target
           const mode = autoOpen()
-          const folders = workspacePaths().filter(folder => message.unmatched.includes(folder))
-          await syncProjects(target, folders, message.hasWorkspace, mode, () => entry.projects === target && autoOpen() === mode)
+          // A shortcut that opened the sidebar owns its destination. Startup sync must
+          // neither prompt for the same folder nor navigate away from its draft.
+          const referenced = new Set([...pendingReferences].flat().map(item => folderOf(item.fsPath)))
+          const folders = workspacePaths().filter(folder => message.unmatched.includes(folder) && !referenced.has(folder))
+          await syncProjects(target, folders, message.hasWorkspace || pendingReferences.size > 0, mode, () => entry.projects === target && autoOpen() === mode)
         }
         else if (entry.projects?.serverId === serverId) {
           if (message.type === 'projectsOffline')
@@ -109,8 +124,10 @@ export function activate(context: ExtensionContext) {
         return
       }
       if (message?.type === 'composerReady') {
-        if (typeof message.ready === 'boolean')
-          entry.composerReady = message.ready
+        if (message.ready === true && typeof message.targetId === 'string' && (message.root === null || typeof message.root === 'string'))
+          entry.composer = { root: message.root, targetId: message.targetId }
+        else if (message.ready === false)
+          entry.composer = undefined
         return
       }
       if (message?.type === 'insertResult') {
@@ -162,7 +179,7 @@ export function activate(context: ExtensionContext) {
       generation++
       channel = undefined
       entry.projects = undefined
-      entry.composerReady = false
+      entry.composer = undefined
       entry.failed = false
       for (const finish of [...pendingInserts.values()])
         finish(false)
@@ -310,14 +327,19 @@ export function activate(context: ExtensionContext) {
         void window.showInformationMessage(error instanceof Error ? error.message : 'Select a local file first.')
         return
       }
-      const target = await resolveInsertTarget(views, active, open, () => sidebar)
-      const entry = target && views.get(target)
-      if (!entry || !entry.visible() || !entry.composerReady) {
-        void window.showInformationMessage('Wait for a Paseo chat input to load and try again.')
-        return
+      pendingReferences.add(items)
+      try {
+        const target = await resolveInsertTarget(views, active, open, () => sidebar)
+        const entry = target && views.get(target)
+        const result = entry && await insertReferences(entry, items, folderOf, chooseProject)
+        if (!result || result === 'unavailable')
+          void window.showInformationMessage('No matching Paseo chat is ready. Check the project and try again.')
+        else if (result === 'failed')
+          void window.showWarningMessage('Could not add the reference. Reopen the Paseo chat and try again.')
       }
-      if (!await entry.insert(items))
-        void window.showWarningMessage('Could not add the reference. Reopen the Paseo chat and try again.')
+      finally {
+        pendingReferences.delete(items)
+      }
     }),
     commands.registerCommand('paseo.refresh', refresh),
     commands.registerCommand('paseo.setPassword', () => setPassword(false)),

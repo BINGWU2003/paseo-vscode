@@ -18,6 +18,7 @@ export interface AttachmentInput {
 type InsertHandler = (items: AttachmentInput[]) => Promise<boolean>
 
 let activeHandler: InsertHandler | null = null
+let activeTargetId: string | null = null
 let activeRoot: string | null = null
 let listening = false
 
@@ -39,7 +40,8 @@ export function resolveWorkspacePath(item: Pick<ReferenceItem, 'fsPath' | 'relat
         return full.slice(prefix.length)
     }
   }
-  return item.relativePath || full
+  // A relative path from another project could name an unrelated file here.
+  return root ? full : item.relativePath || full
 }
 
 export function toAttachments(items: ReferenceItem[], root: string | null, isWindows = windows): AttachmentInput[] {
@@ -69,7 +71,7 @@ function onMessage(event: MessageEvent) {
     return
   const id = event.data.id
   const handler = activeHandler
-  if (!handler) {
+  if (!handler || event.data.targetId !== activeTargetId) {
     send({ type: 'insertResult', id, inserted: false })
     return
   }
@@ -90,13 +92,15 @@ export function registerComposerInsert(root: string | null, handler: InsertHandl
     listening = true
   }
   activeHandler = handler
+  activeTargetId = crypto.randomUUID()
   activeRoot = root
   setWorkspaceRoot(root)
-  send({ type: 'composerReady', ready: true })
+  send({ type: 'composerReady', ready: true, root, targetId: activeTargetId })
   return () => {
     if (activeHandler !== handler)
       return
     activeHandler = null
+    activeTargetId = null
     activeRoot = null
     setWorkspaceRoot(null)
     send({ type: 'composerReady', ready: false })

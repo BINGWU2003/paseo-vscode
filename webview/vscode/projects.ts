@@ -14,9 +14,10 @@ interface Session {
 
 interface ProjectActions {
   serverId: string
+  canNavigate?: boolean
   session: () => Session
   open: (folder: string) => Promise<{ ok: true, project: Project } | { ok: false, error: string | null }>
-  showProject: (project: Project) => void
+  showProject: (project: Project, forReference: boolean) => void
   showWorkspace: (id: string) => void
 }
 
@@ -46,7 +47,7 @@ export function listenForProjects(actions: ProjectActions) {
   const { serverId } = actions
   let disposed = false
   let queue = Promise.resolve()
-  async function add(folder: string, automatic: boolean, navigate: boolean) {
+  async function add(folder: string, automatic: boolean, navigate: boolean, forReference: boolean) {
     if (disposed)
       return
     try {
@@ -60,14 +61,14 @@ export function listenForProjects(actions: ProjectActions) {
       }
       const project = findProject(folder, session)
       if (project) {
-        actions.showProject(project)
+        actions.showProject(project, forReference)
         return
       }
       const result = await actions.open(folder)
       if (!result.ok)
         throw new Error(result.error || 'Unable to register the folder with Paseo.')
       if (!disposed && navigate)
-        actions.showProject(result.project)
+        actions.showProject(result.project, forReference)
     }
     catch (error) {
       if (!disposed)
@@ -80,12 +81,13 @@ export function listenForProjects(actions: ProjectActions) {
     if (data.type === 'checkProjects')
       ready()
     if (data.type === 'addProject' && typeof data.folder === 'string')
-      queue = queue.then(() => add(data.folder, data.automatic, data.navigate))
+      queue = queue.then(() => add(data.folder, data.automatic, data.navigate, data.forReference === true))
   }
   function ready() {
     const snapshot = actions.session()
     send({
       type: 'projectsReady',
+      canNavigate: actions.canNavigate === true,
       channel,
       serverId,
       unmatched: folders.filter(folder => !isKnown(folder, snapshot)),

@@ -11,7 +11,8 @@ export function hostFolder(uri: Uri, remoteAuthority?: string) {
 export interface ProjectTarget {
   channel: string
   serverId: string
-  add: (folder: string, automatic: boolean, navigate: boolean) => PromiseLike<boolean>
+  canNavigate?: boolean
+  add: (folder: string, automatic: boolean, navigate: boolean, forReference?: boolean) => PromiseLike<boolean>
 }
 
 // Sidebar and editor can receive the same initial snapshot or reconnect during a prompt.

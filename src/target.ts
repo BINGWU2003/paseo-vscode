@@ -1,3 +1,5 @@
+import type { InsertView } from './insert'
+
 interface ViewState {
   visible: () => boolean
   failed?: boolean
@@ -33,11 +35,15 @@ export async function resolveViewTarget<T, V extends ViewState>(
 }
 
 export function resolveInsertTarget<T>(
-  views: ReadonlyMap<T, ViewState & { composerReady: boolean }>,
+  views: ReadonlyMap<T, ViewState & Pick<InsertView, 'composer' | 'projects'>>,
   active: T | undefined,
   open: () => PromiseLike<unknown>,
   sidebar: () => T | undefined,
   timeoutMs = 10000,
 ) {
-  return resolveViewTarget(views, active, open, sidebar, view => view.composerReady, timeoutMs)
+  return resolveViewTarget(views, active, open, sidebar, (view) => {
+    if (view.composer)
+      return !!view.composer.root || !!view.projects
+    return !!view.projects?.canNavigate
+  }, timeoutMs)
 }

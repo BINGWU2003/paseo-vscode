@@ -73,7 +73,7 @@ describe('resolveInsertTarget', () => {
 
   it('reveals a retained hidden sidebar', async () => {
     let visible = false
-    const views = new Map([['sidebar', { visible: () => visible, composerReady: true }]])
+    const views = new Map([['sidebar', { visible: () => visible, composer: { root: '/repo', targetId: 'id' } }]])
     const open = vi.fn(async () => {
       visible = true
     })
@@ -83,8 +83,8 @@ describe('resolveInsertTarget', () => {
 
   it('uses a visible editor panel without opening the sidebar', async () => {
     const views = new Map([
-      ['sidebar', { visible: () => false, composerReady: true }],
-      ['panel', { visible: () => true, composerReady: true }],
+      ['sidebar', { visible: () => false, composer: { root: '/repo', targetId: 'id' } }],
+      ['panel', { visible: () => true, composer: { root: '/repo', targetId: 'id' } }],
     ])
     const open = vi.fn(async () => {})
     expect(await resolveInsertTarget(views, 'sidebar', open, () => 'sidebar')).toBe('panel')
@@ -93,7 +93,7 @@ describe('resolveInsertTarget', () => {
 
   it('waits for sidebar attachment and composer readiness', async () => {
     vi.useFakeTimers()
-    const state = { visible: () => true, composerReady: false }
+    const state: { visible: () => boolean, composer?: { root: string, targetId: string } } = { visible: () => true }
     const views = new Map<string, typeof state>()
     const result = resolveInsertTarget(views, undefined, async () => {}, () => views.keys().next().value)
     await vi.advanceTimersByTimeAsync(100)
@@ -102,21 +102,21 @@ describe('resolveInsertTarget', () => {
     void result.then(done)
     await vi.advanceTimersByTimeAsync(100)
     expect(done).not.toHaveBeenCalled()
-    state.composerReady = true
+    state.composer = { root: '/repo', targetId: 'id' }
     await vi.advanceTimersByTimeAsync(50)
     expect(await result).toBe('sidebar')
   })
 
   it('stops waiting immediately if the target view fails to render', async () => {
     vi.useFakeTimers()
-    const views = new Map([['sidebar', { visible: () => true, composerReady: false, failed: true }]])
+    const views = new Map([['sidebar', { visible: () => true, composer: undefined, failed: true }]])
     const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar')
     expect(await result).toBeUndefined()
   })
 
   it('stops waiting if no composer mounts before timeout', async () => {
     vi.useFakeTimers()
-    const views = new Map([['sidebar', { visible: () => true, composerReady: false }]])
+    const views = new Map([['sidebar', { visible: () => true, composer: undefined }]])
     const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar')
     await vi.advanceTimersByTimeAsync(10000)
     expect(await result).toBeUndefined()
