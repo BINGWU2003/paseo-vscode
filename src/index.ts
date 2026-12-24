@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import { commands, Range, Selection, Uri, ViewColumn, window, workspace } from 'vscode'
 import { createBridge, discoverEndpoint } from './daemon'
-import { resolveEditorFile } from './editor'
+import { createEditorAccess } from './editor'
 import { openExternal } from './external'
 import { renderHtml } from './html'
 import { insertReferences } from './insert'
@@ -29,18 +29,6 @@ interface ViewEntry extends InsertView {
   failed: boolean
 }
 
-async function chooseProject(current: string | null, alternatives: string[]) {
-  const choices = alternatives.map(folder => ({ label: 'Open File Project', description: folder, folder }))
-  if (current)
-    choices.push({ label: 'Use Current Paseo Project', description: current, folder: current })
-  const picked = await window.showQuickPick(choices, {
-    title: 'Paseo: Choose a project for the reference',
-    placeHolder: current ? 'File outside the current project. Choose a destination or press Esc to cancel.' : 'Files belong to multiple projects.',
-    matchOnDescription: true,
-  })
-  return picked?.folder
-}
-
 export function activate(context: ExtensionContext) {
   const root = Uri.joinPath(context.extensionUri, 'dist', 'web')
   const views = new Map<Webview, ViewEntry>()
@@ -48,6 +36,11 @@ export function activate(context: ExtensionContext) {
   let sidebar: Webview | undefined
   let active: Webview | undefined
   const pendingReferences = new Set<ReferenceItem[]>()
+  const editorAccess = createEditorAccess(async file =>
+    await window.showWarningMessage('Open this file outside the VS Code workspace?', {
+      modal: true,
+      detail: `${file}\n\nPaseo will remember this file until the window reloads.`,
+    }, 'Open') === 'Open')
   const folderOf = (path: string) => workspace.getWorkspaceFolder(Uri.file(path))?.uri.fsPath
   const syncProjects = createWorkspaceSync(async folder =>
     await window.showInformationMessage(`Add this workspace folder to Paseo? ${folder}`, 'Add', 'Skip') === 'Add')
@@ -145,8 +138,11 @@ export function activate(context: ExtensionContext) {
       }
       const current = generation
       let opened = false
+      let cancelled = false
       try {
-        const file = await resolveEditorFile(workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [], message.root, message.path)
+        await view.postMessage({ type: 'editorPending', id: message.id })
+        const file = await editorAccess.resolveEditorFile(workspacePaths(), message.root, message.path)
+        cancelled = !file
         if (file && generation === current) {
           const editor = await window.showTextDocument(Uri.file(file), {
             viewColumn: owner === panel ? ViewColumn.Beside : ViewColumn.Active,
@@ -169,11 +165,14 @@ export function activate(context: ExtensionContext) {
           opened = true
         }
       }
-      catch {
-        // Let Paseo's file preview handle inaccessible paths.
+      catch (error) {
+        if (generation === current) {
+          const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+          void window.showWarningMessage(`Paseo: ${missing ? 'File not found' : 'Could not open file'}: ${message.path}`)
+        }
       }
       if (generation === current)
-        await view.postMessage({ type: 'editorResult', id: message.id, opened })
+        await view.postMessage({ type: 'editorResult', id: message.id, opened, cancelled })
     })
     const cleanup = () => {
       generation++
@@ -331,8 +330,10 @@ export function activate(context: ExtensionContext) {
       try {
         const target = await resolveInsertTarget(views, active, open, () => sidebar)
         const entry = target && views.get(target)
-        const result = entry && await insertReferences(entry, items, folderOf, chooseProject)
-        if (!result || result === 'unavailable')
+        const result = entry && await insertReferences(entry, items, folderOf)
+        if (result === 'inserted')
+          await editorAccess.remember(items.map(item => item.fsPath))
+        else if (!result || result === 'unavailable')
           void window.showInformationMessage('No matching Paseo chat is ready. Check the project and try again.')
         else if (result === 'failed')
           void window.showWarningMessage('Could not add the reference. Reopen the Paseo chat and try again.')

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { authenticateHello, createBridge, parseEndpoint } from '../src/daemon'
-import { resolveEditorFile } from '../src/editor'
+import { createEditorAccess } from '../src/editor'
 import { renderHtml } from '../src/html'
 import { matchWorkspace } from '../webview/vscode/match'
 
@@ -84,20 +84,77 @@ it('matches exact workspace and worktree roots using the workspace host OS', () 
   expect(matchWorkspace(['D:/Code/a'], entries, true)).toBeNull()
 })
 
-it('limits editor requests to files inside the workspace including symlinks', async () => {
-  const base = await mkdtemp(join(tmpdir(), 'paseo-vscode-'))
-  const root = join(base, 'root')
-  try {
+describe('editor access', () => {
+  let base: string
+  let root: string
+  let other: string
+  let outside: string
+  const confirm = vi.fn(async (_file: string) => false)
+
+  beforeEach(async () => {
+    confirm.mockClear()
+    base = await mkdtemp(join(tmpdir(), 'paseo-vscode-'))
+    root = join(base, 'root')
+    other = join(base, 'other')
+    outside = join(base, 'outside')
     await mkdir(root)
+    await mkdir(other)
     await writeFile(join(root, 'inside'), '')
-    await writeFile(join(base, 'outside'), '')
-    await symlink(base, join(root, 'escape'), 'junction')
+    await writeFile(join(other, 'inside'), '')
+    await writeFile(outside, '')
+    return () => rm(base, { recursive: true, force: true })
+  })
+
+  it('opens files across workspace folders regardless of the Paseo project', async () => {
+    const { resolveEditorFile } = createEditorAccess(confirm)
     expect(await resolveEditorFile([root], root, 'inside')).toBe(join(root, 'inside'))
+    const target = join(other, 'inside')
+    expect(await resolveEditorFile([root, other], root, target)).toBe(target)
+    expect(await resolveEditorFile([root, other], base, 'other/inside')).toBe(target)
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('remembers only the referenced file, even in an empty VS Code window', async () => {
+    const { remember, resolveEditorFile } = createEditorAccess(confirm)
+    await remember([outside])
+    expect(await resolveEditorFile([], null, outside.replaceAll('\\', '/'))).toBe(await realpath(outside))
+    expect(await resolveEditorFile([], base, 'outside')).toBe(await realpath(outside))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(await resolveEditorFile([], root, 'inside')).toBeUndefined()
+    expect(confirm).toHaveBeenCalledOnce()
+  })
+
+  it('prompts for traversal and symlinks, remembering only approvals for this session', async () => {
+    const { resolveEditorFile } = createEditorAccess(confirm)
+    await symlink(base, join(root, 'escape'), 'junction')
+    const file = await realpath(outside)
     expect(await resolveEditorFile([root], root, '../outside')).toBeUndefined()
-    expect(await resolveEditorFile([root], root, 'escape/outside')).toBeUndefined()
-    expect(await resolveEditorFile([root], base, 'outside')).toBeUndefined()
-  }
-  finally {
-    await rm(base, { recursive: true, force: true })
-  }
+    confirm.mockResolvedValueOnce(true)
+    expect(await resolveEditorFile([root], root, 'escape/outside')).toBe(file)
+    expect(confirm).toHaveBeenLastCalledWith(file)
+    expect(await resolveEditorFile([root], base, 'outside')).toBe(file)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(await createEditorAccess(confirm).resolveEditorFile([root], root, outside)).toBeUndefined()
+  })
+
+  it('reports deleted files and invalid targets without prompting', async () => {
+    const { remember, resolveEditorFile } = createEditorAccess(confirm)
+    await remember([outside])
+    await rm(outside)
+    await expect(resolveEditorFile([root], root, outside)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(resolveEditorFile([root], null, 'inside')).rejects.toThrow('Missing project')
+    await expect(resolveEditorFile([root], root, '.')).rejects.toThrow('regular file')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('does not grant access if a link changes during confirmation', async () => {
+    const link = join(root, 'link')
+    await symlink(other, link, 'junction')
+    const { resolveEditorFile } = createEditorAccess(async () => {
+      await unlink(link)
+      await symlink(root, link, 'junction')
+      return true
+    })
+    await expect(resolveEditorFile([root], root, 'link/inside')).rejects.toThrow('File target changed')
+  })
 })

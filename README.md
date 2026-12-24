@@ -29,9 +29,9 @@ paseo daemon start
 - **Projects and workspaces** — On startup, Paseo opens the first VS Code workspace folder that exactly matches an existing Paseo workspace or Git worktree (checked in workspace order), falling back to Paseo's normal startup flow if none match. Run `Paseo: Add Project` (or click the folder-plus button in the sidebar title bar) to pick a folder on the workspace host without switching VS Code workspaces; existing workspaces open directly, while new projects open the New workspace screen with that project selected. Unmatched workspace folders follow `paseo.autoOpenWorkspace`. Adding a project does not start an agent.
 - **Sidebar and editor views** — Open Paseo in the sidebar, an editor tab, or both at the same time. Each view maintains its own connection to the daemon.
 - **Code references** — In a local file editor, press `Ctrl+L` or choose **Reference File or Selection** from the context menu or Command Palette. Paseo attaches the selected lines to the active chat, or the entire file if nothing is selected. Click a workspace file attachment in the composer or a sent message to jump back to the file and line range in VS Code.
-- **Choosing a chat** — `Ctrl+L` reuses a chat or draft in the current workspace and opens a draft if none exists. For files outside the current working directory, switch to the file’s project, keep the current project and use absolute paths, or press `Esc` to cancel. Switching uses the file’s VS Code workspace folder, or its parent directory for standalone files. If no workspace matches, Paseo opens the New workspace screen with that project selected. The workspace is created when you send the first message.
+- **Choosing a chat** — `Ctrl+L` and the context menu add files directly to the current chat or draft. Files outside the current project use absolute paths. With no active project, Paseo uses the first selected file’s VS Code workspace folder or its parent directory for a standalone file. New workspaces are created only when you send the first message.
 - **Explorer references** — Select one or more local files in the Explorer, right-click, and choose **Reference File or Selection** to attach them to the active chat input.
-- **File and web links** — Chat links to files inside your open VS Code workspace open in VS Code when accessible; files outside the workspace or inaccessible files fall back to Paseo's preview. HTTP and HTTPS web links (such as GitHub pull requests and documentation) open in your browser through VS Code.
+- **File and web links** — Click an attachment or chat link to open the file in VS Code. Files in any open workspace folder and files you added through VS Code open directly. For other local files, VS Code asks before opening each file for the first time. HTTP and HTTPS links open in your default browser.
 
 ## Commands and shortcuts
 
@@ -64,7 +64,7 @@ When resolving the daemon address, the extension uses the first available value 
 - **Loopback-only TCP** — Only TCP loopback addresses on the workspace host (`127.0.0.1`, `localhost`, `[::1]`) are supported. Wildcard listeners (`0.0.0.0`, `[::]`) map to loopback. Remote hosts, Relay, Unix sockets, and Windows named pipes are not supported.
 - **Reconnecting** — If the daemon restarts or the connection drops, verify that the daemon and port are reachable on the workspace host, then run `Paseo: Reconnect`.
 - **Host-side password handling** — Daemon passwords are stored per endpoint in VS Code SecretStorage and injected by the extension host during the WebSocket `hello` handshake. Passwords are never sent to the webview.
-- **Workspace file checks** — Opening files in VS Code requires the target (including after resolving symbolic links) to stay within an open VS Code workspace folder. Files outside the workspace fall back to Paseo's preview.
+- **Workspace file checks** — Paseo checks the real path after resolving symbolic links. It remembers referenced and approved files for the current window session only. Cancelling leaves the file closed. If VS Code cannot open the file, Paseo shows a warning and chat links fall back to the built-in preview.
 
 ## More information
 
