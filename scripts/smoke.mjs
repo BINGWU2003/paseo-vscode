@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
@@ -39,9 +39,14 @@ let child
 let browser
 try {
   mkdirSync(project)
-  mkdirSync(join(temp, 'extra-project'))
+  const extra = join(temp, 'extra-project')
+  mkdirSync(extra)
   const manual = join(temp, 'manual-project')
   mkdirSync(manual)
+  const source = join(manual, 'ref.ts')
+  writeFileSync(source, 'const a = 1\nconst b = 2\nconst c = 3\n')
+  writeFileSync(join(project, 'existing.ts'), 'const existing = 1\n')
+  writeFileSync(join(extra, 'fresh.ts'), 'const fresh = 1\n')
   mkdirSync(join(temp, 'profile', 'User'), { recursive: true })
   writeFileSync(join(temp, 'profile', 'User', 'settings.json'), JSON.stringify({ 'files.simpleDialog.enable': true }))
   writeFileSync(workspace, JSON.stringify({ folders: [{ path: 'work' }, { path: 'extra-project' }] }))
@@ -148,19 +153,86 @@ try {
   await delay(600)
   if (await input.isVisible())
     await input.press('Enter')
+  let draft
   for (let i = 0; i < 30; i++) {
-    if ([...connected].some(frame => new URL(frame.url()).searchParams.get('dir')?.includes('manual-project')))
+    draft = [...connected].find(frame => new URL(frame.url()).searchParams.get('dir')?.includes('manual-project'))
+    if (draft)
       break
     if (i === 29)
       throw new Error(`Manual project did not open: ${[...connected].map(frame => frame.url()).join(', ')}`)
     await delay(300)
   }
   console.log('The native picker opened the new project in Paseo.')
+  await draft.getByTestId('workspace-create-submit').waitFor({ timeout: 15000 })
+  async function referenceFile(path, text) {
+    // A newly mounted chat may grab focus while Quick Open is opening.
+    for (let i = 0; i < 3; i++) {
+      await page.locator('.activitybar [aria-label^="Paseo"]').first().press('ControlOrMeta+p')
+      if (await input.waitFor({ timeout: 1500 }).then(() => true, () => false))
+        break
+    }
+    await input.fill(path, { timeout: 5000 })
+    await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: basename(path) }).first().click({ timeout: 5000 })
+    const editor = page.locator('.monaco-editor .view-lines').filter({ hasText: text })
+    await editor.click({ timeout: 10000 })
+    await page.keyboard.press('Control+l')
+    return editor
+  }
+  const editor = await referenceFile(source, 'const a')
+  const attachment = draft.getByTestId('composer-workspace-file-attachment-pill').filter({ hasText: 'ref.ts' })
+  await attachment.waitFor({ timeout: 12000 })
+  if (/L\d/.test(await attachment.textContent()))
+    throw new Error('Expected a whole-file reference without line numbers')
+  await attachment.getByRole('button').last().click()
+  await attachment.waitFor({ state: 'hidden' })
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Control+l')
+  await attachment.filter({ hasText: 'L1-2' }).waitFor({ timeout: 12000 })
+  console.log('Ctrl+L attached a file and a line range before the first message.')
+  const switchProject = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Open File Project' })
+  const existing = await referenceFile(join(project, 'existing.ts'), 'const existing')
+  await switchProject.waitFor({ timeout: 10000 })
+  await input.press('Escape')
+  await input.waitFor({ state: 'hidden' })
+  await attachment.filter({ hasText: 'L1-2' }).waitFor()
+  await existing.click()
+  await page.keyboard.press('Control+l')
+  await switchProject.click({ timeout: 10000 })
+  const pills = draft.getByTestId('composer-workspace-file-attachment-pill')
+  const inWorkspace = pills.filter({ hasText: 'existing.ts' })
+  await inWorkspace.waitFor({ timeout: 15000 })
+  if (!new URL(draft.url()).pathname.includes('/workspace/'))
+    throw new Error('Expected a draft in the existing workspace')
+  await inWorkspace.getByRole('button').last().click()
+  await inWorkspace.waitFor({ state: 'hidden' })
+  await existing.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Control+l')
+  await inWorkspace.filter({ hasText: 'L1' }).waitFor({ timeout: 10000 })
+  console.log('Ctrl+L switched to a workspace without a chat and opened a draft.')
+  await referenceFile(join(extra, 'fresh.ts'), 'const fresh')
+  await switchProject.click({ timeout: 10000 })
+  await pills.filter({ hasText: 'fresh.ts' }).waitFor({ timeout: 15000 })
+  if (!new URL(draft.url()).searchParams.get('dir')?.includes('extra-project') || await attachment.count())
+    throw new Error('The new project should have a separate preselected draft')
+  const workspaces = execFileSync('paseo', ['workspace', 'ls', '--home', 'daemon', '--json'], {
+    cwd: temp,
+    shell: process.platform === 'win32',
+    windowsHide: true,
+    encoding: 'utf8',
+  })
+  if (workspaces.includes('extra-project') || workspaces.includes('manual-project'))
+    throw new Error('Referencing a file created a workspace before submission')
+  console.log('Ctrl+L preselected the new project without creating a workspace.')
   if (failures.length)
     throw new Error('Paseo failed to load a module or connect to the test daemon')
 }
 finally {
-  if (browser) {
+  if (browser?.isConnected()) {
     const session = await browser.newBrowserCDPSession()
     await session.send('Browser.close').catch(() => {})
     await browser.close()

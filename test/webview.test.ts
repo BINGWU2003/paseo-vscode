@@ -43,11 +43,38 @@ it('reports only unknown directories and handles manual selection and stale proj
   add('D:/Repo/')
   add('D:/manual')
   await vi.waitFor(() => expect(showProject).toHaveBeenCalledTimes(2))
-  expect(showProject).toHaveBeenNthCalledWith(1, project)
+  expect(showProject).toHaveBeenNthCalledWith(1, project, false)
   expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('w')
   expect(open).toHaveBeenCalledExactlyOnceWith('D:/manual')
   stop()
   expect(send).toHaveBeenLastCalledWith({ type: 'projectsOffline', channel: 'test', serverId: 'local' })
+})
+
+it('opens the file project for a reference without creating a workspace', async () => {
+  const send = stubWebview(['/repo'], true)
+  vi.stubGlobal('window', new EventTarget())
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const project = { projectId: 'p', projectRootPath: 'D:/Fresh', projectDisplayName: 'Fresh' }
+  const open = vi.fn(async () => ({ ok: true as const, project }))
+  const showWorkspace = vi.fn()
+  const showProject = vi.fn()
+  const session = {
+    projects: new Map(),
+    workspaces: new Map([['old', { id: 'old', workspaceDirectory: 'D:/Repo' }]]),
+  }
+  const stop = listenForProjects({ serverId: 'local', session: () => session, open, showProject, showWorkspace })
+  function switchTo(folder: string) {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'addProject', channel: 'test', serverId: 'local', folder, navigate: true, forReference: true },
+    }))
+  }
+  switchTo('d:\\repo')
+  switchTo('D:/Fresh')
+  await vi.waitFor(() => expect(showProject).toHaveBeenCalledExactlyOnceWith(project, true))
+  expect(open).toHaveBeenCalledExactlyOnceWith('D:/Fresh')
+  expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('old')
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'projectError' }))
+  stop()
 })
 
 it('asks the host to open web links without launching other protocols', async () => {
@@ -125,7 +152,7 @@ it('resolves workspace paths and bridges composer file and selection attachments
   const { registerComposerInsert, resolveWorkspacePath, toAttachments } = await import('../webview/vscode/insert')
 
   expect(resolveWorkspacePath({ fsPath: 'D:\\Code\\app\\src\\index.ts', relativePath: 'src/index.ts' }, 'd:/code/app/', true)).toBe('src/index.ts')
-  expect(resolveWorkspacePath({ fsPath: '/Code/app/src/index.ts', relativePath: 'fallback.ts' }, '/code/app', false)).toBe('fallback.ts')
+  expect(resolveWorkspacePath({ fsPath: '/Code/app/src/index.ts', relativePath: 'fallback.ts' }, '/code/app', false)).toBe('/Code/app/src/index.ts')
   expect(toAttachments([
     { fsPath: '/repo/src/a.ts', relativePath: 'src/a.ts' },
     { fsPath: '/repo/src/b.ts', relativePath: 'src/b.ts', startLine: 10, endLine: 20 },
@@ -139,11 +166,13 @@ it('resolves workspace paths and bridges composer file and selection attachments
     received.push(attachments)
     return true
   })
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: true })
+  const { targetId } = postMessage.mock.lastCall![0]
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: true, root: '/repo', targetId: expect.any(String) })
 
   host.dispatchEvent(new MessageEvent('message', {
     data: {
       type: 'insertReference',
+      targetId,
       id: 'req-1',
       items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts', startLine: 3, endLine: 8 }],
     },
@@ -151,7 +180,15 @@ it('resolves workspace paths and bridges composer file and selection attachments
   await expect.poll(() => postMessage.mock.calls.at(-1)?.[0]).toEqual({ type: 'insertResult', id: 'req-1', inserted: true })
   expect(received).toEqual([[{ path: 'src/index.ts', selection: { kind: 'line_range', startLine: 3, endLine: 8 } }]])
 
+  const stop = registerComposerInsert('/other', async () => {
+    throw new Error('Stale reference reached another project')
+  })
   unregister()
+  host.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'insertReference', id: 'stale', targetId, items: [{ fsPath: '/repo/a.ts' }] },
+  }))
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', id: 'stale', inserted: false })
+  stop()
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: false })
   host.dispatchEvent(new MessageEvent('message', {
     data: { type: 'insertReference', id: 'req-2', items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts' }] },
