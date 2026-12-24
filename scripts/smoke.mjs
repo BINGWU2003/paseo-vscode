@@ -165,6 +165,9 @@ try {
   }
   console.log('The native picker opened the new project in Paseo.')
   await draft.getByTestId('workspace-create-submit').waitFor({ timeout: 15000 })
+  async function waitForComposerFocus() {
+    await draft.waitForFunction(() => document.hasFocus() && document.activeElement?.matches('[data-composer-input]'), undefined, { timeout: 5000 })
+  }
   async function referenceFile(path, text) {
     // A newly mounted chat may grab focus while Quick Open is opening.
     for (let i = 0; i < 3; i++) {
@@ -190,6 +193,7 @@ try {
   await attachment.waitFor({ timeout: 12000 })
   if (/L\d/.test(await attachment.textContent()))
     throw new Error('Expected a whole-file reference without line numbers')
+  await waitForComposerFocus()
   await attachment.getByRole('button').last().click()
   await attachment.waitFor({ state: 'hidden' })
   await editor.click()
@@ -198,7 +202,8 @@ try {
   await page.keyboard.press('Shift+ArrowDown')
   await page.keyboard.press('Control+l')
   await attachment.filter({ hasText: 'L1-2' }).waitFor({ timeout: 12000 })
-  console.log('Ctrl+L attached a file and a line range before the first message.')
+  await waitForComposerFocus()
+  console.log('Ctrl+L attached a file and a line range and focused the composer before the first message.')
   const currentDraft = draft.url()
   await attachment.getByRole('button').last().click()
   await attachment.waitFor({ state: 'hidden' })
