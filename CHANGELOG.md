@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.2
+
+### Patch Changes
+
+- [#13](https://github.com/BINGWU2003/paseo-vscode/pull/13) [`ea860f4`](https://github.com/BINGWU2003/paseo-vscode/commit/ea860f498c5fdf04d034986c817619b047be528c) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 修复首次发送前无法引用文件和选区的问题。Ctrl+L 和右键引用会复用对话或打开草稿，跨项目时可选择目标。没有匹配工作区时会预选文件所属项目，首次发送前不会创建工作区。
+
 ## 0.3.1
 
 ### Patch Changes
