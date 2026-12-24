@@ -30,10 +30,6 @@ export function parseWorkspaceFileSubtitle(subtitle: string): Location {
 }
 
 export function openEditor(root: string | null, location: Location, fallback: () => void) {
-  if (!root) {
-    fallback()
-    return
-  }
   const id = crypto.randomUUID()
   const timeout = setTimeout(() => finish(false), 5000)
   function finish(opened: boolean) {
@@ -43,8 +39,13 @@ export function openEditor(root: string | null, location: Location, fallback: ()
       fallback()
   }
   function receive(event: MessageEvent) {
-    if (event.data?.type === 'editorResult' && event.data.id === id)
-      finish(event.data.opened === true)
+    if (event.data?.id !== id)
+      return
+    // Once the host takes the request, a confirmation dialog can outlast the bridge timeout.
+    if (event.data.type === 'editorPending')
+      clearTimeout(timeout)
+    if (event.data.type === 'editorResult')
+      finish(event.data.opened === true || event.data.cancelled === true)
   }
   window.addEventListener('message', receive)
   send({

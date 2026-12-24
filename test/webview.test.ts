@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.resetModules()
 })
@@ -156,9 +157,11 @@ it('resolves workspace paths and bridges composer file and selection attachments
   expect(toAttachments([
     { fsPath: '/repo/src/a.ts', relativePath: 'src/a.ts' },
     { fsPath: '/repo/src/b.ts', relativePath: 'src/b.ts', startLine: 10, endLine: 20 },
+    { fsPath: '/other/src/a.ts', relativePath: 'src/a.ts' },
   ], '/repo', false)).toEqual([
     { path: 'src/a.ts', selection: { kind: 'whole_file' } },
     { path: 'src/b.ts', selection: { kind: 'line_range', startLine: 10, endLine: 20 } },
+    { path: '/other/src/a.ts', selection: { kind: 'whole_file' } },
   ])
 
   const received: unknown[] = []
@@ -194,6 +197,25 @@ it('resolves workspace paths and bridges composer file and selection attachments
     data: { type: 'insertReference', id: 'req-2', items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts' }] },
   }))
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', id: 'req-2', inserted: false })
+})
+
+it('waits for file confirmation and skips preview on cancellation but falls back on errors', async () => {
+  vi.useFakeTimers()
+  const postMessage = stubWebview()
+  vi.stubGlobal('window', new EventTarget())
+  const { openEditor } = await import('../webview/vscode/editor')
+  const preview = vi.fn()
+  openEditor(null, { path: '/other/app.ts' }, preview)
+  const { id } = postMessage.mock.lastCall![0]
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorPending', id } }))
+  vi.advanceTimersByTime(10000)
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', id, opened: false, cancelled: true } }))
+  expect(preview).not.toHaveBeenCalled()
+
+  openEditor('/repo', { path: 'missing.ts' }, preview)
+  const next = postMessage.mock.lastCall![0]
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', id: next.id, opened: false } }))
+  expect(preview).toHaveBeenCalledOnce()
 })
 
 it('formats line ranges, parses sent subtitles, and opens workspace file chips with endLine', async () => {
