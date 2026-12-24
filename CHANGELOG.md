@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.3
+
+### Patch Changes
+
+- [#15](https://github.com/BINGWU2003/paseo-vscode/pull/15) [`281a635`](https://github.com/BINGWU2003/paseo-vscode/commit/281a6351ff16a7cf4574e0e01163207706e9263f) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 跨项目引用文件时直接加入当前对话或草稿，不再弹出项目选择框。通过 VS Code 添加的文件和任一已打开工作区内的文件可直接跳转，其他本地文件首次打开时会请求确认。文件不存在时会显示提示。
+
 ## 0.3.2
 
 ### Patch Changes
