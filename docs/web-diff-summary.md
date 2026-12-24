@@ -29,16 +29,16 @@
 ## 连接、链接与引用行为规则
 
 - **WebSocket 代理与密码鉴权**（[webview/runtime/websocket-factory.vscode.ts](../webview/runtime/websocket-factory.vscode.ts)、[src/daemon.ts](../src/daemon.ts)、[src/html.ts](../src/html.ts)）：Webview 的 CSP 将 `connect-src` 限制为 `<cspSource> blob: data:`，禁止页面直接发起网络请求。`HostSocket` 通过 `postMessage` 经扩展宿主 `createBridge` 转发到 `ws://<endpoint>/ws`（仅允许配置端点及规范化后的 `ws://localhost:<port>/ws`，每视图最多 8 条并发连接，握手超时 6 秒）。宿主拦截每条连接的首个文本帧，校验 `{ type: "hello", protocolVersion: 1 }` 后注入 `auth: { kind: "password", password }`，密码始终留在扩展宿主与 VS Code SecretStorage 中。
-- **工作区文件打开与安全校验**（[webview/vscode/editor.ts](../webview/vscode/editor.ts)、[src/editor.ts](../src/editor.ts)）：聊天链接、输入框附件和已发送附件均发送 `openFile`。宿主回复 `editorPending` 后停止 5 秒超时计时。宿主用项目目录解析相对路径，并校验文件的真实路径。任一已打开工作区目录内的文件和通过 VS Code 成功插入的引用可以直接打开。其他本地文件逐个请求确认，授权仅在本次窗口会话有效。取消时不打开预览，打开失败时提示用户，聊天链接回退到 Paseo 预览。编辑器标签页使用 `ViewColumn.Beside`，侧边栏使用 `ViewColumn.Active`，支持选中目标行范围。
-- **外部网页链接**（[webview/vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)、[src/external.ts](../src/external.ts)）：`bootstrap.ts` 重写 `window.open` 将链接发给宿主，并在捕获阶段对已 `defaultPrevented` 的 `a[href]` 点击调用 `stopPropagation()` 以避免 VS Code 重复打开。宿主仅放行 `http:` 与 `https:` 协议且通过 `URL.canParse` 的 URL，交由 `vscode.env.openExternal` 打开。
-- **代码与文件树引用**（[src/reference.ts](../src/reference.ts)、[src/target.ts](../src/target.ts)、[webview/vscode/insert.ts](../webview/vscode/insert.ts)）：仅接受 `file:` 协议本地文件。`Ctrl+L`、编辑器右键菜单和命令面板共用同一命令。选中代码时引用选中行，无选区时引用整个文件。多行选区若末尾光标位于第 0 列（`end.character === 0`）会自动排除尾随空行。宿主优先发送到当前可见且就绪的 Paseo 视图（未打开时自动聚焦侧边栏并最多等待 10 秒）。[src/insert.ts](../src/insert.ts) 将所有选中文件直接加入当前对话或草稿，外部文件使用绝对路径。没有当前项目时，按首个文件所属的工作区文件夹或所在目录打开项目，等待目录匹配的新输入框。Webview 通过 `targetId` 拒绝已失效的请求。新项目使用独立草稿，首次发送前仅注册项目。
+- **工作区文件打开与安全校验**（[webview/vscode/editor.ts](../webview/vscode/editor.ts)、[src/editor.ts](../src/editor.ts)）：聊天链接、输入框附件和已发送附件均发送 `openFile`。宿主回复 `editorPending` 后停止 5 秒超时计时。宿主用项目目录解析相对路径，在 Windows 上会先拒绝未授权且不在工作区内的 UNC 网络路径（`\\`）以防触发网络请求，再通过 `realpath` 校验普通文件的真实路径。任一已打开工作区目录内的文件和通过 VS Code 成功插入的引用可以直接打开；其他本地文件逐个请求确认（同文件并发请求去重，确认后再次复核 `realpath` 以防符号链接在等待期间变更），授权仅在本次窗口会话有效。取消时不打开预览，打开失败时提示用户，聊天链接回退到 Paseo 预览。编辑器标签页使用 `ViewColumn.Beside`，侧边栏使用 `ViewColumn.Active`，支持选中目标行范围。
+- **外部网页链接**（[webview/vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)、[src/external.ts](../src/external.ts)）：上游 `src/utils/open-external-url.ts` 经补丁改为调用 `bootstrap.ts` 导出的 `openExternal`，将链接发给宿主；`bootstrap.ts` 同时在冒泡阶段监听 `document` 的 `click` 事件，对已 `defaultPrevented` 的 `a[href]` 点击调用 `stopPropagation()` 以避免冒泡到 `window` 触发 VS Code 重复打开。宿主仅放行 `http:` 与 `https:` 协议且通过 `URL.canParse` 的 URL，交由 `vscode.env.openExternal` 打开。
+- **代码与文件树引用**（[src/reference.ts](../src/reference.ts)、[src/target.ts](../src/target.ts)、[src/insert.ts](../src/insert.ts)、[webview/vscode/insert.ts](../webview/vscode/insert.ts)）：仅接受 `file:` 协议本地文件。`Ctrl+L`、编辑器右键菜单和命令面板共用同一命令。选中代码时引用选中行，无选区时引用整个文件。多行选区若末尾光标位于第 0 列（`end.character === 0`）会自动排除尾随空行。宿主优先发送到当前可见且就绪的 Paseo 视图（未打开时自动聚焦侧边栏并最多等待 10 秒，且通过 `pendingReferences` 避免与启动期项目同步冲突或被跳走）。[src/insert.ts](../src/insert.ts) 将所有选中文件直接加入当前对话或草稿，外部文件使用绝对路径。没有当前项目时，按首个文件所属的工作区文件夹或所在目录打开项目，等待目录匹配的新输入框。Webview 通过 `targetId` 拒绝已失效的请求。新项目使用独立草稿，首次发送前仅注册项目。
 
 ## 独立适配模块与测试覆盖
 
 ### Web 适配模块（`webview/`）
 
 - [runtime/websocket-factory.vscode.ts](../webview/runtime/websocket-factory.vscode.ts)：通过 `PASEO_WEB_PLATFORM=vscode` 供 Metro 加载的自定义 WebSocket 工厂，将连接与收发代理到宿主桥接。
-- [vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)：读取 `meta[name=paseo-host]` 初始化配置、注入 `__PASEO_INITIAL_DAEMON_CONNECTION__`、规范化 Expo Router 初始路由、重写 Metro `__loadBundleAsync` `/_expo/` 路径并代理 `window.open`。
+- [vscode/bootstrap.ts](../webview/vscode/bootstrap.ts)：读取 `meta[name=paseo-host]` 初始化配置、注入 `__PASEO_INITIAL_DAEMON_CONNECTION__`、规范化 Expo Router 初始路由、重写 Metro `__loadBundleAsync` `/_expo/` 路径、导出 `openExternal` 并在冒泡阶段阻止已拦截的 `a[href]` 点击继续冒泡。
 - [vscode/editor.ts](../webview/vscode/editor.ts)：封装 `openEditor`、`openWorkspaceFile`、行号范围格式化（`formatLineRange`）与已发送附件副标题解析（`parseWorkspaceFileSubtitle`）。
 - [vscode/insert.ts](../webview/vscode/insert.ts)：管理工作区与新建页的插入处理器注册、`composerReady` 状态和目标目录上报、相对路径解析与附件写入。
 - [vscode/match.ts](../webview/vscode/match.ts)：按 VS Code 工作区目录顺序精确匹配 Paseo 工作区或 worktree（Windows 下大小写不敏感并统一斜杠）。
@@ -46,9 +46,9 @@
 
 ### 扩展宿主模块（`src/`）
 
-- **入口、视图与 HTML**：[index.ts](../src/index.ts)（命令注册、侧边栏与编辑器视图生命周期、密码存储、配置与工作区监听）、[html.ts](../src/html.ts)（重写静态资源 URI、注入 `paseo-host` 元数据与严格 CSP）、[target.ts](../src/target.ts)（追踪可见视图、就绪状态与插入/加项目目标调度）。
+- **入口、视图与 HTML**：[index.ts](../src/index.ts)（命令注册、侧边栏与编辑器视图生命周期、密码存储、`pendingReferences` 协调、以及 `paseo.endpoint`/工作区目录变更重载视图与 `paseo.autoOpenWorkspace` 重新检查）、[html.ts](../src/html.ts)（重写静态资源 URI、注入 `paseo-host` 元数据与严格 CSP）、[target.ts](../src/target.ts)（追踪可见视图、就绪状态与插入/加项目目标调度）。
 - **连接与鉴权**：[daemon.ts](../src/daemon.ts)（地址发现优先级、仅回环 TCP 校验、WebSocket 桥接与 `hello` 密码注入）。
-- **工作区、编辑器与外链**：[projects.ts](../src/projects.ts)（工作区宿主目录校验、`autoOpenWorkspace` 决策去重与同步）、[editor.ts](../src/editor.ts)（路径穿越与符号链接校验、VS Code 打开与定位）、[reference.ts](../src/reference.ts)（编辑器选区与资源管理器文件解析）、[external.ts](../src/external.ts)（`http:`/`https:` 外链白名单校验）。
+- **工作区、引用与外链**：[projects.ts](../src/projects.ts)（工作区宿主目录校验、`autoOpenWorkspace` 决策去重与同步）、[insert.ts](../src/insert.ts)（将引用插入当前对话草稿，或在无当前项目时按首个文件打开项目并等待匹配输入框就绪）、[editor.ts](../src/editor.ts)（UNC 路径拦截、路径穿越与符号链接校验、VS Code 打开与定位）、[reference.ts](../src/reference.ts)（编辑器选区与资源管理器文件解析）、[external.ts](../src/external.ts)（`http:`/`https:` 外链白名单校验）。
 
 ### 单元测试覆盖（`test/`）
 

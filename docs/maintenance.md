@@ -72,14 +72,14 @@ node scripts/build-web.mjs --prepare-only
 - `PATH` 中可用的 `paseo` CLI
 - 将环境变量 `VSCODE_TEST_EXE` 指向本机 VS Code 可执行文件
 
-测试会在临时目录创建独立的 Paseo Daemon（关闭 Relay）与 VS Code 配置，启动扩展开发窗口，验证侧边栏与编辑器标签页同时打开已匹配工作区、对未匹配目录仅弹出一次添加提示、添加新项目后不覆盖当前打开的工作区，以及通过 `Paseo: Add Project` 选择目录并打开新项目页面。测试还会在首次发送前按 `Ctrl+L`，验证跨项目文件和独立文件直接加入当前草稿，无需选择项目，点击外部附件可重新打开文件，并核对工作区列表。整个过程不发送任何 Agent 消息。
+测试会在临时目录创建独立的 Paseo Daemon（关闭 Relay）与 VS Code 配置，启动扩展开发窗口，验证侧边栏与编辑器标签页同时打开已匹配工作区、对未匹配目录仅弹出一次添加提示、添加新项目后不覆盖当前打开的工作区，以及通过 `Paseo: Add Project` 选择目录并打开新项目页面。测试还会在首次发送前按 `Ctrl+L`，验证整文件与行范围引用附加后输入框自动聚焦、跨项目文件和独立文件直接加入当前草稿而无需选择项目、点击外部附件可免确认重新打开文件，并核对工作区列表保持不变。整个过程不发送任何 Agent 消息。
 
 ### 手工验收
 
 发版前建议通过 `pnpm ext:package` 生成 VSIX，在本地（以及必要时的 WSL / Remote SSH 环境）安装并完成以下核对：
 
 1. 打开侧边栏与编辑器标签页，确认能自动匹配已有 Paseo 工作区，并可同时保持独立连接。
-2. 分别通过 `Ctrl+L`、编辑器右键菜单和命令面板验证代码引用。选中代码时应附加选中行，无选区时应附加整个文件。验证资源管理器多文件引用，并确认点击输入框与已发送消息中的附件均能跳回 VS Code 原文件及对应行范围。
+2. 分别通过 `Ctrl+L`、编辑器右键菜单和命令面板验证代码引用（包括新建对话发送首条消息前）。选中代码时应附加选中行，无选区时应附加整个文件；新建对话引用后输入框应自动聚焦，跨项目或独立外部文件应直接加入当前草稿而不弹出项目选择。验证资源管理器多文件引用，并确认点击输入框与已发送消息中的附件均能跳回 VS Code 原文件及对应行范围。
 3. 验证任一工作区目录及主动引用的外部文件都能直接打开。其他本地文件首次打开时应请求确认，取消后不跳转，确认后本次会话再次打开同一文件无需确认。文件不存在时应有提示。HTTP/HTTPS 外链由默认浏览器打开。
 4. 在启用密码的 Daemon 上验证 `Paseo: Set Daemon Password`、`Paseo: Reconnect` 与 `Paseo: Forget Daemon Password` 行为正常。
 
@@ -99,6 +99,8 @@ pnpm upstream:update
 # 或指定正式版
 pnpm upstream:update --tag v0.22.4
 pnpm build
+pnpm lint
+pnpm typecheck
 pnpm test
 ```
 
@@ -170,9 +172,9 @@ pnpm changeset
 2. 打包 VSIX，读取包内 `extension/dist/web/upstream.json` 校验扩展版本号、`stable` 通道、`getpaseo/paseo` 仓库以及与 `.paseo-release.json` 一致的 Paseo 标签和提交。校验通过后将版本信息追加到更新说明末尾，记录 SHA-256 校验值，创建 GitHub Release 并上传安装包。
 3. `marketplace` 与 `open-vsx` 任务并行下载该安装包，校验 SHA-256 后分别使用 `--skip-duplicate` 发布。
 
-例如，扩展 `0.3.0` 使用 Paseo `v0.22.4` 构建时，发布说明末尾会显示以下内容：
+例如，扩展 `0.3.4` 使用 Paseo `v0.22.4` 构建时，发布说明末尾会显示以下内容：
 
-> Extension v0.3.0 · [Paseo Web v0.22.4](https://github.com/getpaseo/paseo/releases/tag/v0.22.4) · [c0accf57](https://github.com/getpaseo/paseo/commit/c0accf5796c054f3c5a7efb20db2e85ea9af049e) · Stable
+> Extension v0.3.4 · [Paseo Web v0.22.4](https://github.com/getpaseo/paseo/releases/tag/v0.22.4) · [c0accf57](https://github.com/getpaseo/paseo/commit/c0accf5796c054f3c5a7efb20db2e85ea9af049e) · Stable
 
 ### 故障恢复与核对
 
