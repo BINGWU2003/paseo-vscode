@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.3.5
+
+### Patch Changes
+
+- [#19](https://github.com/BINGWU2003/paseo-vscode/pull/19) [`7747727`](https://github.com/BINGWU2003/paseo-vscode/commit/7747727d200d06ba63917b8c0d95429dc1e4992e) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 将文件与选区引用命令文案调整为 `Reference in Paseo`，避免在右键菜单中与其他扩展冲突。
+
 ## 0.3.4
 
 ### Patch Changes
