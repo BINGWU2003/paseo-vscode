@@ -28,9 +28,9 @@ paseo daemon start
 
 - **项目与工作区** — 启动时，Paseo 会按 VS Code 工作区目录顺序优先打开首个与已有 Paseo 工作区或 Git worktree 路径完全一致的目录；没有匹配项时沿用 Paseo 正常启动流程。运行 `Paseo: Add Project`（或点击侧边栏标题栏的文件夹加号图标）可在不切换 VS Code 工作区的情况下添加工作区宿主上的任意目录：已有工作区会直接打开，新项目则会进入新建工作区页面并默认选中该项目。未匹配的 VS Code 工作区目录由 `paseo.autoOpenWorkspace` 控制。添加项目不会启动 Agent。
 - **侧边栏与编辑器视图** — 支持在侧边栏、编辑器标签页中单独或同时打开 Paseo，每个视图分别维护独立的 Daemon 连接。
-- **代码引用** — 在本地文件编辑器中按 `Ctrl+L`，或从右键菜单或命令面板选择 **Reference File or Selection**（未打开 Paseo 视图时会自动打开侧边栏），即可将选中的代码行附加到当前 Paseo 对话；没有选中代码时会附加整个文件，在新建对话草稿中引用后会自动聚焦输入框。点击输入框或已发送消息中的工作区文件附件，可跳回 VS Code 中对应的文件与行范围。
+- **代码引用** — 在本地文件编辑器中按 `Ctrl+L`，或从右键菜单或命令面板选择 **Reference in Paseo**（未打开 Paseo 视图时会自动打开侧边栏），即可将选中的代码行附加到当前 Paseo 对话；没有选中代码时会附加整个文件，在新建对话草稿中引用后会自动聚焦输入框。点击输入框或已发送消息中的工作区文件附件，可跳回 VS Code 中对应的文件与行范围。
 - **对话选择** — `Ctrl+L` 和右键引用会直接添加到当前对话或草稿，项目内文件使用相对路径，项目外文件使用绝对路径。没有当前项目时，Paseo 会自动选择第一个文件所属的 VS Code 工作区文件夹，独立文件使用所在目录。新工作区在发送首条消息时才创建。
-- **文件树引用** — 在资源管理器中选中一个或多个本地文件，右键选择 **Reference File or Selection** 附加到当前对话输入框。
+- **文件树引用** — 在资源管理器中选中一个或多个本地文件，右键选择 **Reference in Paseo** 附加到当前对话输入框。
 - **文件与网页链接** — 点击附件或聊天中的文件链接即可跳转到 VS Code。当前窗口任一工作区目录内的文件，以及你通过 VS Code 主动引用的文件，都能直接打开。其他本地文件首次打开时会逐个请求确认。HTTP 和 HTTPS 链接由默认浏览器打开。
 
 ## 命令与快捷键
@@ -41,7 +41,7 @@ paseo daemon start
 | `Paseo: Open in Editor` | 侧边栏标题栏 | 在编辑器标签页中打开 Paseo |
 | `Paseo: Add Project` | 侧边栏标题栏 | 选择工作区宿主上的目录并添加到 Paseo |
 | `Paseo: Reconnect` | 侧边栏标题栏 | 重载已打开的 Paseo 视图并重新连接 Daemon |
-| `Paseo: Reference File or Selection` | `Ctrl+L` / 编辑器与资源管理器右键（**Reference File or Selection**） | 将当前文件、选区或资源管理器选中文件附加到活跃的 Paseo 对话输入框 |
+| `Reference in Paseo` | `Ctrl+L` / 编辑器与资源管理器右键（**Reference in Paseo**） | 将当前文件、选区或资源管理器选中文件附加到活跃的 Paseo 对话输入框 |
 | `Paseo: Set Daemon Password` | 命令面板 | 为当前地址保存 Daemon 密码到 VS Code SecretStorage 并重连 |
 | `Paseo: Forget Daemon Password` | 命令面板 | 从 VS Code SecretStorage 删除当前地址已保存的密码并重连 |
 

@@ -28,9 +28,9 @@ paseo daemon start
 
 - **Projects and workspaces** — On startup, Paseo opens the first VS Code workspace folder that exactly matches an existing Paseo workspace or Git worktree (checked in workspace order), falling back to Paseo's normal startup flow if none match. Run `Paseo: Add Project` (or click the folder-plus button in the sidebar title bar) to pick a folder on the workspace host without switching VS Code workspaces; existing workspaces open directly, while new projects open the New workspace screen with that project selected. Unmatched workspace folders follow `paseo.autoOpenWorkspace`. Adding a project does not start an agent.
 - **Sidebar and editor views** — Open Paseo in the sidebar, an editor tab, or both at the same time. Each view maintains its own connection to the daemon.
-- **Code references** — In a local file editor, press `Ctrl+L` or choose **Reference File or Selection** from the context menu or Command Palette (opening the Paseo sidebar automatically if no view is visible). Paseo attaches the selected lines to the active chat, or the entire file if nothing is selected, and focuses the composer in new chat drafts. Click a workspace file attachment in the composer or a sent message to jump back to the file and line range in VS Code.
+- **Code references** — In a local file editor, press `Ctrl+L` or choose **Reference in Paseo** from the context menu or Command Palette (opening the Paseo sidebar automatically if no view is visible). Paseo attaches the selected lines to the active chat, or the entire file if nothing is selected, and focuses the composer in new chat drafts. Click a workspace file attachment in the composer or a sent message to jump back to the file and line range in VS Code.
 - **Choosing a chat** — `Ctrl+L` and the context menu add files directly to the current chat or draft. Files in the current project use relative paths, while files outside it use absolute paths. With no active project, Paseo uses the first selected file’s VS Code workspace folder or its parent directory for a standalone file. New workspaces are created only when you send the first message.
-- **Explorer references** — Select one or more local files in the Explorer, right-click, and choose **Reference File or Selection** to attach them to the active chat input.
+- **Explorer references** — Select one or more local files in the Explorer, right-click, and choose **Reference in Paseo** to attach them to the active chat input.
 - **File and web links** — Click an attachment or chat link to open the file in VS Code. Files in any open workspace folder and files you referenced through VS Code open directly. For other local files, VS Code asks before opening each file for the first time. HTTP and HTTPS links open in your default browser.
 
 ## Commands and shortcuts
@@ -41,7 +41,7 @@ paseo daemon start
 | `Paseo: Open in Editor` | Sidebar title bar | Open Paseo in an editor tab |
 | `Paseo: Add Project` | Sidebar title bar | Pick and add a folder on the workspace host to Paseo |
 | `Paseo: Reconnect` | Sidebar title bar | Reload active Paseo views and reconnect to the daemon |
-| `Paseo: Reference File or Selection` | `Ctrl+L` / Editor & Explorer context menu (**Reference File or Selection**) | Attach the active file, selection, or Explorer files to the active Paseo chat input |
+| `Reference in Paseo` | `Ctrl+L` / Editor & Explorer context menu (**Reference in Paseo**) | Attach the active file, selection, or Explorer files to the active Paseo chat input |
 | `Paseo: Set Daemon Password` | Command Palette | Save the daemon password for the current endpoint in VS Code SecretStorage and reconnect |
 | `Paseo: Forget Daemon Password` | Command Palette | Remove the saved daemon password for the current endpoint from VS Code SecretStorage and reconnect |
 

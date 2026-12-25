@@ -92,8 +92,7 @@
       },
       {
         "command": "paseo.insert",
-        "category": "Paseo",
-        "title": "Reference File or Selection",
+        "title": "Reference in Paseo",
         "icon": "$(mention)"
       },
       {
