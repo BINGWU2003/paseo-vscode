@@ -1,3 +1,4 @@
+import type { SocketEvent } from '../webview/vscode/protocol'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +36,7 @@ export function authenticateHello(data: string, password?: string) {
 }
 
 // One bridge per webview. A page can only dial the endpoint chosen by the host.
-export function createBridge(endpoint: string, password: string | undefined, post: (event: object) => void) {
+export function createBridge(endpoint: string, password: string | undefined, post: (event: SocketEvent) => void) {
   const authenticated = new WeakSet<WebSocket>()
   const sockets = new Map<string, WebSocket>()
   const target = new URL(`ws://${parseEndpoint(endpoint)}/ws`)
@@ -59,7 +60,7 @@ export function createBridge(endpoint: string, password: string | undefined, pos
         sockets.set(id, ws)
         ws.binaryType = 'arraybuffer'
         ws.on('open', () => post({ id, type: 'open' }))
-        ws.on('message', (frame, binary) => post({ id, type: 'message', data: binary ? frame : frame.toString() }))
+        ws.on('message', (frame, binary) => post({ id, type: 'message', data: binary ? frame as ArrayBuffer : frame.toString() }))
         ws.on('error', () => post({ id, type: 'error' }))
         ws.on('close', (code, reason) => {
           if (sockets.delete(id))

@@ -6,10 +6,11 @@ afterEach(() => {
   vi.resetModules()
 })
 
-function stubWebview(folders: string[] = [], windows = false) {
+function stubWebview(folders: string[] = [], windows = false, fileOpenMode?: string) {
+  vi.stubGlobal('window', new EventTarget())
   const postMessage = vi.fn()
-  const config = { assetBase: 'https://resource/web', endpoint: '127.0.0.1:6789', folders, windows, channel: 'test' }
-  const document = Object.assign(new EventTarget(), { querySelector: () => ({ content: JSON.stringify(config) }) })
+  const config = { assetBase: 'https://resource/web', endpoint: '127.0.0.1:6789', folders, windows, channel: 'test', ...(fileOpenMode ? { fileOpenMode } : {}) }
+  const document = Object.assign(new EventTarget(), { getElementById: () => null, querySelector: () => ({ content: JSON.stringify(config) }) })
   vi.stubGlobal('document', document)
   vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage }))
   vi.stubGlobal('history', { replaceState: vi.fn() })
@@ -17,6 +18,25 @@ function stubWebview(folders: string[] = [], windows = false) {
   vi.stubGlobal('__PASEO_INITIAL_DAEMON_CONNECTION__', undefined)
   return postMessage
 }
+
+it('shows connection status only for the current channel and forwards recovery actions', async () => {
+  const send = stubWebview()
+  const panel = Object.assign(new EventTarget(), { dataset: { state: 'connecting' } })
+  vi.stubGlobal('document', Object.assign(document, { getElementById: () => panel }))
+  await import('../webview/vscode/bootstrap')
+  const update = (state: string, channel = 'test') => window.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'connectionState', state, channel },
+  }))
+  update('online', 'old')
+  expect(panel.dataset.state).toBe('connecting')
+  update('online')
+  expect(panel.dataset.state).toBe('online')
+  update('incorrect')
+  expect(panel.dataset.state).toBe('incorrect')
+  Object.assign(panel, { closest: () => ({ dataset: { action: 'password' } }) })
+  panel.dispatchEvent(new Event('click'))
+  expect(send).toHaveBeenLastCalledWith({ type: 'connectionAction', action: 'password', channel: 'test' })
+})
 
 it('reports only unknown directories and handles manual selection and stale project requests', async () => {
   const send = stubWebview(['D:/Repo/', 'D:/checkout', 'D:/tree', 'D:/new'], true)
@@ -34,7 +54,7 @@ it('reports only unknown directories and handles manual selection and stale proj
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'projectsReady', unmatched: ['D:/new'], hasWorkspace: true }))
   function add(folder: string, automatic = false, channel = 'test') {
     window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'addProject', serverId: 'local', channel, automatic, folder, navigate: true },
+      data: { type: 'addProject', serverId: 'local', channel, automatic, folder, navigate: true, id: folder },
     }))
   }
   add('D:/old', false, 'stale')
@@ -49,6 +69,214 @@ it('reports only unknown directories and handles manual selection and stale proj
   expect(open).toHaveBeenCalledExactlyOnceWith('D:/manual')
   stop()
   expect(send).toHaveBeenLastCalledWith({ type: 'projectsOffline', channel: 'test', serverId: 'local' })
+})
+
+it('rechecks changed folders without navigating and uses the new root for attachments', async () => {
+  const send = stubWebview(['/old'])
+  vi.stubGlobal('window', new EventTarget())
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { openWorkspaceFile } = await import('../webview/vscode/editor')
+  const showProject = vi.fn()
+  const open = vi.fn(async () => ({ ok: true as const, project: { projectId: 'p', projectRootPath: '/new', projectDisplayName: 'new' } }))
+  const stop = listenForProjects({
+    serverId: 'local',
+    session: () => ({ workspaces: new Map(), projects: new Map() }),
+    open,
+    showProject,
+    showWorkspace: vi.fn(),
+  })
+  const post = (data: object) => window.dispatchEvent(new MessageEvent('message', {
+    data: { channel: 'test', serverId: 'local', ...data },
+  }))
+  post({ type: 'checkProjects', folders: ['/new'] })
+  post({ type: 'checkProjects', channel: 'stale', folders: ['/old'] })
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'projectsReady', folders: ['/new'], unmatched: ['/new'] }))
+  post({ type: 'addProject', automatic: true, folder: '/old', id: 'late', navigate: true })
+  post({ type: 'addProject', automatic: true, folder: '/new', id: 'current', navigate: false })
+  await vi.waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('/new'))
+  expect(showProject).not.toHaveBeenCalled()
+  openWorkspaceFile({ path: 'file.ts' })
+  const request = send.mock.lastCall![0]
+  expect(request.root).toBe('/new')
+  post({ type: 'editorResult', id: request.id, opened: true, cancelled: false })
+  stop()
+})
+
+it('does not let an earlier automatic add take over the view after folders change', async () => {
+  const send = stubWebview(['/repo'])
+  vi.stubGlobal('window', new EventTarget())
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const post = (data: object) => window.dispatchEvent(new MessageEvent('message', {
+    data: { channel: 'test', serverId: 'local', ...data },
+  }))
+  const showProject = vi.fn()
+  const stop = listenForProjects({
+    serverId: 'local',
+    session: () => ({ workspaces: new Map(), projects: new Map() }),
+    open: async () => {
+      post({ type: 'checkProjects', folders: ['/repo', '/other'] })
+      return { ok: true, project: { projectId: 'p', projectRootPath: '/repo', projectDisplayName: 'repo' } }
+    },
+    showProject,
+    showWorkspace: vi.fn(),
+  })
+  post({ type: 'addProject', automatic: true, folder: '/repo', id: 'first', navigate: true })
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'addProjectResult', ok: true })))
+  expect(showProject).not.toHaveBeenCalled()
+  stop()
+})
+
+it('reports the daemon result for each automatic add, including a retry', async () => {
+  const send = stubWebview(['/repo'])
+  vi.stubGlobal('window', new EventTarget())
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const project = { projectId: 'p', projectRootPath: '/repo', projectDisplayName: 'repo' }
+  let offline = true
+  const stop = listenForProjects({
+    serverId: 'local',
+    session: () => ({ projects: new Map(), workspaces: new Map() }),
+    open: async () => {
+      if (!offline)
+        return { ok: true, project }
+      offline = false
+      return { ok: false, error: 'offline' }
+    },
+    showProject: vi.fn(),
+    showWorkspace: vi.fn(),
+  })
+  for (const id of ['first', 'retry']) {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'addProject', serverId: 'local', channel: 'test', automatic: true, navigate: false, folder: '/repo', id },
+    }))
+  }
+  const result = { type: 'addProjectResult', channel: 'test', serverId: 'local', folder: '/repo' }
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ ...result, id: 'retry', ok: true }))
+  expect(send).toHaveBeenCalledWith({ ...result, id: 'first', ok: false, message: 'offline' })
+  stop()
+})
+
+it('acknowledges a successful project switch before navigation unmounts the listener', async () => {
+  const send = stubWebview(['/repo'])
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const stop = listenForProjects({
+    serverId: 'local',
+    session: () => ({ workspaces: new Map(), projects: new Map() }),
+    open: async () => ({ ok: true, project: { projectId: 'p', projectRootPath: '/repo', projectDisplayName: 'repo' } }),
+    showProject: () => stop(),
+    showWorkspace: vi.fn(),
+  })
+  window.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'addProject', id: 'manual', channel: 'test', serverId: 'local', folder: '/repo', automatic: false, navigate: true },
+  }))
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'projectsOffline' })))
+  expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: 'addProjectResult', id: 'manual', ok: true }))
+})
+
+it('keeps processing project requests after a navigation error without replying twice', async () => {
+  const send = stubWebview()
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const stop = listenForProjects({
+    serverId: 'local',
+    session: () => ({ workspaces: new Map(), projects: new Map() }),
+    open: async folder => ({ ok: true, project: { projectId: folder, projectRootPath: folder, projectDisplayName: folder } }),
+    showProject: vi.fn().mockImplementationOnce(() => {
+      throw new Error('Navigation failed')
+    }),
+    showWorkspace: vi.fn(),
+  })
+  for (const folder of ['/a', '/b']) {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'addProject', id: folder, channel: 'test', serverId: 'local', folder, automatic: false, navigate: true },
+    }))
+  }
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'addProjectResult', id: '/b', ok: true })))
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'projectNavigationError', folder: '/a', message: 'Navigation failed' }))
+  expect(send.mock.calls.filter(([message]) => message.type === 'addProjectResult')).toHaveLength(2)
+  stop()
+})
+
+it('waits for a native choice between equally deep checkouts and respects cancellation', async () => {
+  const send = stubWebview(['/repo/src'])
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const session = {
+    projects: new Map(),
+    workspaces: new Map(['one', 'two'].map(id => [id, { id, name: id, workspaceDirectory: '/repo' }])),
+  }
+  const open = vi.fn()
+  const showWorkspace = vi.fn()
+  const stop = listenForProjects({ serverId: 'local', session: () => session, open, showWorkspace, showProject: vi.fn() })
+  const receive = (data: object) => window.dispatchEvent(new MessageEvent('message', { data: { channel: 'test', ...data } }))
+  for (const [id, index] of [['cancel', null], ['choose', 1]] as const) {
+    receive({ type: 'addProject', id, serverId: 'local', folder: '/repo/src', automatic: false, navigate: true })
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pickWorkspace', requestId: id })))
+    const pick = send.mock.lastCall![0]
+    expect(pick.choices).toHaveLength(2)
+    receive({ type: 'workspacePicked', id: 'old', index: 0 })
+    expect(showWorkspace).not.toHaveBeenCalled()
+    receive({ type: 'workspacePicked', id: pick.id, index })
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'addProjectResult', id, ok: index !== null })))
+  }
+  expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('two')
+  expect(open).not.toHaveBeenCalled()
+  stop()
+})
+
+it('resolves startup destinations for subfolders, prefers checkouts over projects, and handles empty sessions', async () => {
+  const send = stubWebview(['/repo/apps/admin'])
+  const { startupDestination } = await import('../webview/vscode/projects')
+  expect(await startupDestination(undefined)).toBeUndefined()
+
+  const project = { projectId: 'p1', projectRootPath: '/repo', projectDisplayName: 'repo' }
+  const workspace = { id: 'w1', workspaceDirectory: '/repo', projectRootPath: '/repo' }
+  const appsProject = { projectId: 'p2', projectRootPath: '/repo/apps', projectDisplayName: 'apps' }
+  expect(await startupDestination({
+    projects: new Map([['p1', project]]),
+    workspaces: new Map([['w1', workspace]]),
+  })).toEqual({ root: '/repo', workspace })
+  expect(await startupDestination({
+    projects: new Map([['p1', project], ['p2', appsProject]]),
+    workspaces: new Map([['w1', workspace]]),
+  })).toEqual({ root: '/repo/apps', project: appsProject })
+
+  const tied = startupDestination({
+    projects: new Map(),
+    workspaces: new Map([
+      ['w1', { id: 'w1', name: 'one', workspaceDirectory: '/repo' }],
+      ['w2', { id: 'w2', name: 'two', workspaceDirectory: '/repo' }],
+    ]),
+  })
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pickWorkspace' })))
+  const pick = send.mock.lastCall![0]
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'test', type: 'workspacePicked', id: pick.id, index: 0 } }))
+  expect(await tied).toEqual({ root: '/repo', workspace: { id: 'w1', name: 'one', workspaceDirectory: '/repo' } })
+})
+
+it('routes references and sync to the closest checkout or project without registering subfolders', async () => {
+  const send = stubWebview(['/repo/apps/a', '/repo/topic/src', '/repo-new'])
+  const { listenForProjects } = await import('../webview/vscode/projects')
+  const project = { projectId: 'apps', projectRootPath: '/repo/apps', projectDisplayName: 'apps' }
+  const session = {
+    projects: new Map([['apps', project]]),
+    workspaces: new Map([
+      ['main', { id: 'main', workspaceDirectory: '/repo' }],
+      ['topic', { id: 'topic', workspaceDirectory: '/repo/topic', projectRootPath: '/repo' }],
+    ]),
+  }
+  const open = vi.fn()
+  const showWorkspace = vi.fn()
+  const showProject = vi.fn()
+  const stop = listenForProjects({ serverId: 'local', session: () => session, open, showWorkspace, showProject })
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ unmatched: ['/repo-new'], hasWorkspace: true }))
+  for (const folder of ['/repo/apps/a', '/repo/topic/src']) {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'addProject', channel: 'test', serverId: 'local', folder, id: folder, automatic: false, navigate: true, forReference: true },
+    }))
+  }
+  await vi.waitFor(() => expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('topic'))
+  expect(showProject).toHaveBeenCalledExactlyOnceWith(project, true)
+  expect(open).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'addProjectResult', ok: true, root: '/repo/topic' }))
+  stop()
 })
 
 it('opens the file project for a reference without creating a workspace', async () => {
@@ -66,7 +294,7 @@ it('opens the file project for a reference without creating a workspace', async 
   const stop = listenForProjects({ serverId: 'local', session: () => session, open, showProject, showWorkspace })
   function switchTo(folder: string) {
     window.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'addProject', channel: 'test', serverId: 'local', folder, navigate: true, forReference: true },
+      data: { type: 'addProject', channel: 'test', serverId: 'local', id: folder, folder, automatic: false, navigate: true, forReference: true },
     }))
   }
   switchTo('d:\\repo')
@@ -74,7 +302,7 @@ it('opens the file project for a reference without creating a workspace', async 
   await vi.waitFor(() => expect(showProject).toHaveBeenCalledExactlyOnceWith(project, true))
   expect(open).toHaveBeenCalledExactlyOnceWith('D:/Fresh')
   expect(showWorkspace).toHaveBeenCalledExactlyOnceWith('old')
-  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'projectError' }))
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'addProjectResult', id: 'D:/Fresh', ok: true }))
   stop()
 })
 
@@ -85,7 +313,7 @@ it('asks the host to open web links without launching other protocols', async ()
   openExternal(url)
   openExternal('command:workbench.action.closeWindow')
   openExternal('file:///tmp/foo')
-  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'openExternal', url })
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'openExternal', channel: 'test', url })
 })
 
 it('stops only anchor clicks already handled by Paseo from reaching the VS Code window', async () => {
@@ -112,6 +340,26 @@ it('stops only anchor clicks already handled by Paseo from reaching the VS Code 
   expect(click(false, true)).not.toHaveBeenCalled()
 })
 
+it('rejects stale or malformed host messages before a draft or socket changes', async () => {
+  const send = stubWebview()
+  const { registerComposerInsert } = await import('../webview/vscode/insert')
+  const { createAppWebSocketFactory } = await import('../webview/runtime/websocket-factory.vscode')
+  const insert = vi.fn(async () => true)
+  const stop = registerComposerInsert('/repo', insert)
+  const { targetId } = send.mock.lastCall![0]
+  const socket = createAppWebSocketFactory()('ws://127.0.0.1:6789/ws')
+  const post = (data: object) => window.dispatchEvent(new MessageEvent('message', { data }))
+  const request = { type: 'insertReference', id: 'request', targetId, items: [{ fsPath: '/repo/a', relativePath: 'a' }] }
+  post({ ...request, channel: 'old' })
+  post({ ...request, channel: 'test', items: [...request.items, { fsPath: 1 }] })
+  post({ type: 'open', id: socket.id, channel: 'old' })
+  expect(insert).not.toHaveBeenCalled()
+  expect(socket.readyState).toBe(0)
+  post({ ...request, channel: 'test' })
+  expect(insert).toHaveBeenCalledOnce()
+  stop()
+})
+
 it('routes socket events by ID and serializes just the selected bytes of a binary frame', async () => {
   const postMessage = stubWebview()
   const host = new EventTarget()
@@ -126,20 +374,20 @@ it('routes socket events by ID and serializes just the selected bytes of a binar
   const socket = create(url)
   const other = create(url)
   const notify = (type: string, data?: unknown) => host.dispatchEvent(new MessageEvent('message', {
-    data: { id: socket.id, type, data, code: 1000, reason: '' },
+    data: { channel: 'test', id: socket.id, type, data, code: 1000, reason: '' },
   }))
-  expect(postMessage).toHaveBeenCalledWith({ type: 'connect', id: socket.id, data: url })
+  expect(postMessage).toHaveBeenCalledWith({ type: 'connect', channel: 'test', id: socket.id, data: url })
   notify('open')
   expect(socket.readyState).toBe(1)
   expect(other.readyState).toBe(0)
   socket.send(Uint8Array.of(0, 1, 2, 3).subarray(1, 3))
-  expect(postMessage).toHaveBeenCalledWith({ type: 'send', id: socket.id, data: Uint8Array.of(1, 2).buffer })
+  expect(postMessage).toHaveBeenCalledWith({ type: 'send', channel: 'test', id: socket.id, data: Uint8Array.of(1, 2).buffer })
   const receive = vi.fn()
   socket.addEventListener('message', receive)
   notify('message', 'ping')
   expect(receive.mock.calls[0][0].data).toBe('ping')
   socket.close()
-  expect(postMessage).toHaveBeenCalledWith({ type: 'close', id: socket.id })
+  expect(postMessage).toHaveBeenCalledWith({ type: 'close', channel: 'test', id: socket.id })
   notify('close')
   notify('message', 'late')
   expect(socket.readyState).toBe(3)
@@ -170,17 +418,18 @@ it('resolves workspace paths and bridges composer file and selection attachments
     return true
   })
   const { targetId } = postMessage.mock.lastCall![0]
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: true, root: '/repo', targetId: expect.any(String) })
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', channel: 'test', ready: true, root: '/repo', targetId: expect.any(String) })
 
   host.dispatchEvent(new MessageEvent('message', {
     data: {
       type: 'insertReference',
+      channel: 'test',
       targetId,
       id: 'req-1',
       items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts', startLine: 3, endLine: 8 }],
     },
   }))
-  await expect.poll(() => postMessage.mock.calls.at(-1)?.[0]).toEqual({ type: 'insertResult', id: 'req-1', inserted: true })
+  await expect.poll(() => postMessage.mock.calls.at(-1)?.[0]).toEqual({ type: 'insertResult', channel: 'test', id: 'req-1', inserted: true })
   expect(received).toEqual([[{ path: 'src/index.ts', selection: { kind: 'line_range', startLine: 3, endLine: 8 } }]])
 
   const stop = registerComposerInsert('/other', async () => {
@@ -188,15 +437,32 @@ it('resolves workspace paths and bridges composer file and selection attachments
   })
   unregister()
   host.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'insertReference', id: 'stale', targetId, items: [{ fsPath: '/repo/a.ts' }] },
+    data: { type: 'insertReference', channel: 'test', id: 'stale', targetId, items: [{ fsPath: '/repo/a.ts', relativePath: 'a.ts' }] },
   }))
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', id: 'stale', inserted: false })
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', channel: 'test', id: 'stale', inserted: false })
   stop()
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', ready: false })
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'composerReady', channel: 'test', ready: false })
   host.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'insertReference', id: 'req-2', items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts' }] },
+    data: { type: 'insertReference', channel: 'test', id: 'req-2', targetId, items: [{ fsPath: '/repo/src/index.ts', relativePath: 'src/index.ts' }] },
   }))
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', id: 'req-2', inserted: false })
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'insertResult', channel: 'test', id: 'req-2', inserted: false })
+})
+
+it('ignores stale editor replies and releases outstanding file requests when the page closes', async () => {
+  vi.useFakeTimers()
+  const send = stubWebview()
+  const { openEditor } = await import('../webview/vscode/editor')
+  const fallback = vi.fn()
+  openEditor('/repo', { path: 'a.ts' }, fallback)
+  const { id } = send.mock.lastCall![0]
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'old', type: 'editorPending', id } }))
+  await vi.advanceTimersByTimeAsync(5001)
+  expect(fallback).toHaveBeenCalledOnce()
+  openEditor('/repo', { path: 'b.ts' }, fallback)
+  window.dispatchEvent(new Event('pagehide'))
+  await vi.advanceTimersByTimeAsync(5001)
+  expect(fallback).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('waits for file confirmation and skips preview on cancellation but falls back on errors', async () => {
@@ -207,15 +473,58 @@ it('waits for file confirmation and skips preview on cancellation but falls back
   const preview = vi.fn()
   openEditor(null, { path: '/other/app.ts' }, preview)
   const { id } = postMessage.mock.lastCall![0]
-  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorPending', id } }))
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorPending', channel: 'test', id } }))
   vi.advanceTimersByTime(10000)
-  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', id, opened: false, cancelled: true } }))
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', channel: 'test', id, opened: false, cancelled: true } }))
+  await Promise.resolve()
   expect(preview).not.toHaveBeenCalled()
 
   openEditor('/repo', { path: 'missing.ts' }, preview)
   const next = postMessage.mock.lastCall![0]
-  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', id: next.id, opened: false } }))
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'editorResult', channel: 'test', id: next.id, opened: false, cancelled: false } }))
+  await Promise.resolve()
   expect(preview).toHaveBeenCalledOnce()
+})
+
+it('applies fileOpenMode updates in place for chat links while keeping attachments in VS Code', async () => {
+  const send = stubWebview(['/repo'], false, 'preview')
+  const { openEditor, openWorkspaceFile } = await import('../webview/vscode/editor')
+  const preview = vi.fn()
+  openEditor('/repo', { path: 'a.ts' }, preview)
+  expect(preview).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+
+  openWorkspaceFile({ path: 'a.ts', lineStart: 2, lineEnd: 4 })
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'openFile', source: 'attachment', path: 'a.ts', line: 2, endLine: 4 }))
+
+  // Stale or invalid updates must not leave preview mode.
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'old', type: 'settingsChanged', fileOpenMode: 'vscode' } }))
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'test', type: 'settingsChanged', fileOpenMode: 'invalid' } }))
+  openEditor('/repo', { path: 'b.ts' }, preview)
+  expect(preview).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenCalledTimes(1)
+
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'test', type: 'settingsChanged', fileOpenMode: 'auto' } }))
+  openEditor('/repo', { path: 'c.ts' }, preview)
+  const request = send.mock.lastCall![0]
+  expect(request).toMatchObject({ type: 'openFile', source: 'chat', root: '/repo', path: 'c.ts' })
+  window.dispatchEvent(new MessageEvent('message', { data: { channel: 'test', type: 'editorResult', id: request.id, opened: false, cancelled: false } }))
+  await Promise.resolve()
+  expect(preview).toHaveBeenCalledTimes(3)
+  window.dispatchEvent(new Event('pagehide'))
+})
+
+it('round trips draft selection IDs without assigning them to sent attachments', async () => {
+  const send = stubWebview()
+  const { toAttachments } = await import('../webview/vscode/insert')
+  const { openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../webview/vscode/editor')
+  const [attachment] = toAttachments([{ fsPath: '/repo/a.ts', relativePath: 'a.ts', startLine: 3, endLine: 3, referenceId: 'ref' }], '/repo')
+  expect(attachment.selection).toEqual({ kind: 'line_range', startLine: 3, endLine: 3, referenceId: 'ref' })
+  openWorkspaceFile({ path: attachment.path, lineStart: 3, lineEnd: 3, referenceId: 'ref' })
+  expect(send.mock.lastCall![0].referenceId).toBe('ref')
+  openWorkspaceFile(parseWorkspaceFileSubtitle('a.ts · 3-3'))
+  expect(send.mock.lastCall![0].referenceId).toBeUndefined()
+  window.dispatchEvent(new Event('pagehide'))
 })
 
 it('formats line ranges, parses sent subtitles, and opens workspace file chips with endLine', async () => {

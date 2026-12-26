@@ -1,4 +1,45 @@
+import type { Selection, TextDocument, TextEditor } from 'vscode'
+import type { OpenFile, ReferenceItem } from '../webview/vscode/protocol'
+import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
+
+export type { ReferenceItem } from '../webview/vscode/protocol'
+
+function digest(text: string) {
+  return createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex')
+}
+
+export function createSelectionHistory() {
+  const snapshots = new Map<string, { item: ReferenceItem, selection: Selection, hash: string }>()
+  return {
+    capture(editor: TextEditor, root?: string) {
+      const items = buildEditorReferences(editor, root)
+      if (editor.selection.isEmpty)
+        return items
+      const referenceId = randomUUID()
+      const selection = editor.selection
+      snapshots.set(referenceId, { item: items[0], selection, hash: digest(editor.document.getText(selection)) })
+      if (snapshots.size > 256)
+        snapshots.delete(snapshots.keys().next().value!)
+      return [{ ...items[0], referenceId }]
+    },
+    restore(request: OpenFile, document: TextDocument) {
+      const snapshot = request.referenceId && snapshots.get(request.referenceId)
+      if (!snapshot)
+        return
+      const { item, selection, hash } = snapshot
+      if (relative(item.fsPath, document.uri.fsPath) || request.line !== item.startLine || request.endLine !== item.endLine)
+        return
+      // VS Code clamps out-of-bounds ranges when a document shrinks.
+      const range = document.validateRange(selection)
+      const unchanged = range.start.line === selection.start.line
+        && range.start.character === selection.start.character
+        && range.end.line === selection.end.line
+        && range.end.character === selection.end.character
+      return unchanged && digest(document.getText(range)) === hash ? selection : null
+    },
+  }
+}
 
 export interface EditorPositionLike {
   readonly line: number
@@ -16,13 +57,6 @@ export interface TextEditorLike<S extends EditorSelectionLike = EditorSelectionL
     readonly uri: { readonly scheme: string, readonly fsPath: string }
   }
   readonly selection: S
-}
-
-export interface ReferenceItem {
-  readonly fsPath: string
-  readonly relativePath: string
-  readonly startLine?: number
-  readonly endLine?: number
 }
 
 function toRelativePath(fsPath: string, workspaceRoot?: string) {

@@ -60,11 +60,16 @@ node scripts/build-web.mjs --prepare-only
 
 ### CI 检查
 
-[CI](../.github/workflows/ci.yml) 在 `ubuntu-latest` 上响应 `main` 分支的 `push`、`pull_request`、手动触发（`workflow_dispatch`）以及每日定时任务（UTC `05:17`），依次执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。
+[CI](../.github/workflows/ci.yml) 响应 `main` 分支的 `push`、`pull_request`、手动触发（`workflow_dispatch`）以及每日定时任务（UTC `05:17`）：
 
-定时任务在运行检查前会先执行 `pnpm upstream:update`，用于在临时运行器上验证与上游最新正式版的兼容性，且工作流仅持有 `contents: read` 权限，不会改动分支。
+- `extension`（`ubuntu-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。
+- `cross-platform`（`windows-latest`、`macos-latest`，非定时任务时运行）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
+
+定时任务在 `extension` 检查前会先执行 `pnpm upstream:update`，用于在临时运行器上验证与上游最新正式版的兼容性，且工作流仅持有 `contents: read` 权限，不会改动分支。
 
 ### VS Code 集成测试
+
+脚本会在临时工作区内先停止 Daemon，打开扩展后再启动它，检查首次离线自动恢复。随后在草稿中保留附件并重启 Daemon，核对 Webview 通道、草稿地址和附件保持不变。
 
 完成 `pnpm build` 后运行 `pnpm test:integration`（[scripts/smoke.mjs](../scripts/smoke.mjs)）。运行前需要：
 
@@ -72,15 +77,15 @@ node scripts/build-web.mjs --prepare-only
 - `PATH` 中可用的 `paseo` CLI
 - 将环境变量 `VSCODE_TEST_EXE` 指向本机 VS Code 可执行文件
 
-测试会在临时目录创建独立的 Paseo Daemon（关闭 Relay）与 VS Code 配置，启动扩展开发窗口，验证侧边栏与编辑器标签页同时打开已匹配工作区、对未匹配目录仅弹出一次添加提示、添加新项目后不覆盖当前打开的工作区，以及通过 `Paseo: Add Project` 选择目录并打开新项目页面。测试还会在首次发送前按 `Ctrl+L`，验证整文件与行范围引用附加后输入框自动聚焦、跨项目文件和独立文件直接加入当前草稿而无需选择项目、点击外部附件可免确认重新打开文件，并核对工作区列表保持不变。整个过程不发送任何 Agent 消息。
+测试会在临时目录创建独立的 Paseo Daemon（关闭 Relay）与 VS Code 配置，以工作区子目录（`work/app`）和未匹配目录打开扩展开发窗口，验证侧边栏与编辑器标签页同时从子目录匹配并打开父级工作区、对未匹配目录仅弹出一次添加提示、添加新项目后不覆盖当前打开的工作区，以及通过 `Paseo: Add Project` 选择目录并打开新项目页面。测试还会在首次发送前按 `Ctrl+L`，验证整文件与行范围引用附加后输入框自动聚焦、点击草稿附件可精确恢复原选区列范围并在原代码改动后发出警告、跨项目文件和独立文件直接加入当前草稿而无需选择项目、点击外部附件可免确认重新打开文件，并核对工作区列表保持不变。整个过程不发送任何 Agent 消息。
 
 ### 手工验收
 
 发版前建议通过 `pnpm ext:package` 生成 VSIX，在本地（以及必要时的 WSL / Remote SSH 环境）安装并完成以下核对：
 
-1. 打开侧边栏与编辑器标签页，确认能自动匹配已有 Paseo 工作区，并可同时保持独立连接。
-2. 分别通过 `Ctrl+L`、编辑器右键菜单和命令面板验证代码引用（包括新建对话发送首条消息前）。选中代码时应附加选中行，无选区时应附加整个文件；新建对话引用后输入框应自动聚焦，跨项目或独立外部文件应直接加入当前草稿而不弹出项目选择。验证资源管理器多文件引用，并确认点击输入框与已发送消息中的附件均能跳回 VS Code 原文件及对应行范围。
-3. 验证任一工作区目录及主动引用的外部文件都能直接打开。其他本地文件首次打开时应请求确认，取消后不跳转，确认后本次会话再次打开同一文件无需确认。文件不存在时应有提示。HTTP/HTTPS 外链由默认浏览器打开。
+1. 打开侧边栏与编辑器标签页，确认在工作区根目录、子目录与 Git worktree 中均能自动匹配最深层的已有 Paseo 工作区（存在多个同路径工作区时弹出选择框），并可同时保持独立连接。
+2. 分别通过 `Ctrl+L`、编辑器右键菜单和命令面板验证代码引用（包括新建对话发送首条消息前）。选中代码时应附加选中行，无选区时应附加整个文件；新建对话引用后输入框应自动聚焦，跨项目或独立外部文件应直接加入当前草稿而不弹出项目选择。验证资源管理器多文件引用，并确认点击草稿中的选区附件可精确恢复原选区（内容变更时提示告警并跳到原始行首），已发送消息中的附件继续跳回 VS Code 原文件及对应行范围。
+3. 验证任一工作区目录及主动引用的外部文件都能直接打开；切换 `paseo.fileOpenMode`（`vscode` / `auto` / `preview`）应即时生效且不重载视图，聊天文件链接按配置分别在 VS Code 或内置预览中打开，代码引用附件始终跳回 VS Code。`vscode` 模式下其他本地文件首次打开时应请求确认，取消后不跳转，确认后本次会话再次打开同一文件无需确认。文件不存在时应有提示。HTTP/HTTPS 外链由默认浏览器打开。
 4. 在启用密码的 Daemon 上验证 `Paseo: Set Daemon Password`、`Paseo: Reconnect` 与 `Paseo: Forget Daemon Password` 行为正常。
 
 ## 同步上游

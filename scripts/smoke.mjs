@@ -39,6 +39,7 @@ let child
 let browser
 try {
   mkdirSync(project)
+  mkdirSync(join(project, 'app'))
   const extra = join(temp, 'extra-project')
   mkdirSync(extra)
   const manual = join(temp, 'manual-project')
@@ -50,10 +51,10 @@ try {
   writeFileSync(outside, 'const outside = 1\n')
   mkdirSync(join(temp, 'profile', 'User'), { recursive: true })
   writeFileSync(join(temp, 'profile', 'User', 'settings.json'), JSON.stringify({ 'files.simpleDialog.enable': true }))
-  writeFileSync(workspace, JSON.stringify({ folders: [{ path: 'work' }, { path: 'extra-project' }] }))
+  writeFileSync(workspace, JSON.stringify({ folders: [{ path: 'work/app' }, { path: 'extra-project' }] }))
   mkdirSync(home)
   writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, daemon: { listen: endpoint, relay: { enabled: false } } }))
-  cli('start', '--timeout', '60')
+  cli('start', '--timeout', '120')
   const { serverId } = await fetch(`http://${endpoint}/api/status`).then(r => r.json())
   if (!serverId)
     throw new Error('Daemon did not report a server ID')
@@ -63,6 +64,7 @@ try {
     windowsHide: true,
     stdio: 'inherit',
   })
+  cli('stop')
   const env = { ...process.env, PASEO_VSCODE_ENDPOINT: endpoint }
   delete env.ELECTRON_RUN_AS_NODE
   child = spawn(exe, [
@@ -105,6 +107,20 @@ try {
   page.on('pageerror', error => console.error(error.message.slice(0, 400)))
   await page.locator('.monaco-workbench').waitFor()
   await page.locator('.activitybar [aria-label^="Paseo"]').first().click()
+  async function waitForStatus(state) {
+    for (let i = 0; i < 100; i++) {
+      for (const frame of page.frames()) {
+        if (await frame.locator(`#paseo-connection[data-state="${state}"]`).count().catch(() => 0))
+          return frame
+      }
+      await delay(250)
+    }
+    throw new Error(`Missing Paseo connection state: ${state}`)
+  }
+  await waitForStatus('offline')
+  cli('start', '--timeout', '120')
+  await waitForStatus('online')
+  console.log('Paseo detected the late daemon start without a manual reload.')
   await page.locator('.sidebar .codicon-open-preview').first().click({ timeout: 12000 })
   const connected = new Set()
   for (let i = 0; i < 120; i++) {
@@ -124,7 +140,7 @@ try {
   }
   if (connected.size < 2)
     throw new Error('Expected the editor and sidebar to open the existing workspace')
-  console.log('Both Paseo views opened the existing workspace.')
+  console.log('Both Paseo views matched the parent workspace from a subfolder.')
   const prompt = page.locator('.notification-list-item').filter({ hasText: 'Add this workspace folder to Paseo?' })
   await prompt.first().waitFor({ timeout: 10000 })
   if (await prompt.count() !== 1 || !(await prompt.textContent()).includes('extra-project'))
@@ -198,13 +214,27 @@ try {
   await attachment.waitFor({ state: 'hidden' })
   await editor.click()
   await page.keyboard.press('ControlOrMeta+Home')
+  for (let i = 0; i < 6; i++)
+    await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Shift+ArrowDown')
-  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowLeft')
   await page.keyboard.press('Control+l')
   await attachment.filter({ hasText: 'L1-2' }).waitFor({ timeout: 12000 })
   await waitForComposerFocus()
   console.log('Ctrl+L attached a file and a line range and focused the composer before the first message.')
   const currentDraft = draft.url()
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  const chip = attachment.getByText('ref.ts', { exact: true })
+  await chip.click()
+  await page.locator('.monaco-editor.focused .view-lines').filter({ hasText: 'const a' }).waitFor({ timeout: 5000 })
+  await page.keyboard.type('Z')
+  await page.locator('.monaco-editor .view-lines').filter({ hasText: /const\s+Z\s+b\s*=/ }).waitFor({ timeout: 5000 })
+  await chip.click()
+  await page.locator('.notification-list-item').filter({ hasText: /referenced code has changed|引用的代码已变化/ }).first().waitFor({ timeout: 5000 })
+  await page.keyboard.press('ControlOrMeta+z')
+  await editor.waitFor({ timeout: 5000 })
+  console.log('Draft attachment restored exact columns and warned after the selected text changed.')
   await attachment.getByRole('button').last().click()
   await attachment.waitFor({ state: 'hidden' })
   await editor.click()
@@ -229,6 +259,16 @@ try {
   await outsidePill.getByText('outside.ts', { exact: true }).click({ timeout: 5000 })
   await external.waitFor({ timeout: 10000 })
   console.log('Clicking an external file reference reopened the file in VS Code without a prompt.')
+  const channel = () => draft.locator('meta[name=paseo-host]').getAttribute('content', { timeout: 3000 })
+  const beforeRestart = await channel()
+  cli('stop')
+  await draft.locator('#paseo-connection[data-state="reconnecting"]').waitFor({ timeout: 12000 })
+  cli('start', '--timeout', '120')
+  await draft.locator('#paseo-connection[data-state="online"]').waitFor({ state: 'attached', timeout: 45000 })
+  await outsidePill.waitFor({ timeout: 10000 })
+  if (draft.url() !== currentDraft || await channel() !== beforeRestart)
+    throw new Error('Restarting the daemon replaced the draft or its Webview')
+  console.log('Paseo recovered in place after a daemon restart, preserving the draft and attachment.')
   const workspaces = execFileSync('paseo', ['workspace', 'ls', '--home', 'daemon', '--json'], {
     cwd: temp,
     shell: process.platform === 'win32',

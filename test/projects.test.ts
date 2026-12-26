@@ -57,6 +57,26 @@ it('discards stale views and keeps decisions separate between daemons', async ()
   expect(other.add).toHaveBeenCalledOnce()
 })
 
+it('shares a pending registration across views and allows a retry after failure', async () => {
+  const sync = createWorkspaceSync(async () => true)
+  const sidebar = target()
+  const panel = target()
+  let finish!: (ok: boolean) => void
+  sidebar.add.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+    finish = resolve
+  }))
+  const run = (view: typeof sidebar) => sync(view, ['/repo'], false, 'always', () => true)
+  const first = run(sidebar)
+  await run(panel)
+  expect(panel.add).not.toHaveBeenCalled()
+  finish(false)
+  await first
+  await run(panel)
+  expect(panel.add).toHaveBeenCalledExactlyOnceWith('/repo', true, true)
+  await run(sidebar)
+  expect(sidebar.add).toHaveBeenCalledOnce()
+})
+
 it('does not navigate twice when concurrent views add multiple folders', async () => {
   const sync = createWorkspaceSync(async () => true)
   const views = [target(), target()]

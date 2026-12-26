@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { createSelectionHistory } from './reference'
 
 function contains(folder: string, file: string) {
   const rel = relative(folder, file)
@@ -19,7 +20,7 @@ export function createEditorAccess(confirm: (file: string) => Promise<boolean>) 
     }))
   }
 
-  async function resolveEditorFile(roots: string[], root: unknown, path: unknown) {
+  async function resolveEditorFile(roots: string[], root: unknown, path: unknown, options?: { workspaceOnly?: boolean }) {
     if (typeof path !== 'string' || !path || path.includes('\0'))
       throw new Error('Invalid file path.')
     const project = typeof root === 'string' && isAbsolute(root) ? root : undefined
@@ -29,10 +30,12 @@ export function createEditorAccess(confirm: (file: string) => Promise<boolean>) 
     // Do not initiate a network connection for a path supplied by the Webview.
     if (sep === '\\' && target.startsWith('\\\\') && !allowed.has(target) && !roots.some(folder => contains(folder, target)))
       throw new Error('Unknown network path.')
+    if (options?.workspaceOnly && !roots.some(folder => contains(folder, target)))
+      return
     const file = await realpath(target)
     if (!(await stat(file)).isFile())
       throw new Error('Expected a regular file.')
-    if (allowed.has(file))
+    if (!options?.workspaceOnly && allowed.has(file))
       return file
     for (const folder of roots) {
       if (!contains(folder, target))
@@ -41,6 +44,8 @@ export function createEditorAccess(confirm: (file: string) => Promise<boolean>) 
       if (base && contains(base, file))
         return target
     }
+    if (options?.workspaceOnly)
+      return
 
     let decision = pending.get(file)
     if (!decision) {
@@ -56,5 +61,5 @@ export function createEditorAccess(confirm: (file: string) => Promise<boolean>) 
     return file
   }
 
-  return { remember, resolveEditorFile }
+  return { remember, resolveEditorFile, selections: createSelectionHistory() }
 }

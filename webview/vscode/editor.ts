@@ -1,6 +1,9 @@
-import { folders, send } from './bootstrap'
+import type { HostMessage } from './protocol'
+import { fileOpenMode, folders, onHostMessage, send } from './bootstrap'
+import { createRequests } from './requests'
 
 export interface Location {
+  referenceId?: string
   path: string
   lineStart?: number
   lineEnd?: number
@@ -29,35 +32,40 @@ export function parseWorkspaceFileSubtitle(subtitle: string): Location {
     : { path: subtitle }
 }
 
-export function openEditor(root: string | null, location: Location, fallback: () => void) {
-  const id = crypto.randomUUID()
-  const timeout = setTimeout(() => finish(false), 5000)
-  function finish(opened: boolean) {
-    clearTimeout(timeout)
-    window.removeEventListener('message', receive)
-    if (!opened)
-      fallback()
-  }
-  function receive(event: MessageEvent) {
-    if (event.data?.id !== id)
-      return
-    // Once the host takes the request, a confirmation dialog can outlast the bridge timeout.
-    if (event.data.type === 'editorPending')
-      clearTimeout(timeout)
-    if (event.data.type === 'editorResult')
-      finish(event.data.opened === true || event.data.cancelled === true)
-  }
-  window.addEventListener('message', receive)
-  send({
+const files = createRequests<Extract<HostMessage, { type: 'editorResult' }>>(() => crypto.randomUUID(), 5000)
+onHostMessage((message) => {
+  // A native confirmation dialog can outlast the bridge timeout.
+  if (message.type === 'editorPending')
+    files.pause(message.id)
+  if (message.type === 'editorResult')
+    files.complete(message)
+})
+window.addEventListener('pagehide', files.cancel)
+
+function openInHost(root: string | null, location: Location, source: 'chat' | 'attachment', fallback: () => void) {
+  void files.request(id => send({
     id,
     type: 'openFile',
+    source,
     root,
     path: location.path,
+    referenceId: location.referenceId,
     line: location.lineStart,
     endLine: location.lineEnd,
+  })).then((reply) => {
+    if (reply !== null && !reply?.opened && !reply?.cancelled)
+      fallback()
   })
 }
 
+export function openEditor(root: string | null, location: Location, fallback: () => void) {
+  if (fileOpenMode() === 'preview') {
+    fallback()
+    return
+  }
+  openInHost(root, location, 'chat', fallback)
+}
+
 export function openWorkspaceFile(location: Location) {
-  openEditor(activeRoot ?? folders[0] ?? null, location, () => {})
+  openInHost(activeRoot ?? folders[0] ?? null, location, 'attachment', () => {})
 }
