@@ -2,7 +2,7 @@
   "publisher": "BINGWU2003",
   "name": "paseo-for-vscode",
   "displayName": "Paseo for VS Code",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "private": true,
   "packageManager": "pnpm@10.27.0",
   "description": "Connect to a Paseo daemon on your workspace host, chat with coding agents in the sidebar or editor, and reference files and selections. This extension is independently developed by the community and is not affiliated with, endorsed by, or maintained by the Paseo project.",
