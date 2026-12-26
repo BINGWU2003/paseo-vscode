@@ -60,12 +60,16 @@ node scripts/build-web.mjs --prepare-only
 
 ### CI 检查
 
-[CI](../.github/workflows/ci.yml) 响应 `main` 分支的 `push`、`pull_request`、手动触发（`workflow_dispatch`）以及每日定时任务（UTC `05:17`）：
+[CI](../.github/workflows/ci.yml) 在向 `main` 推送、提交以 `main` 为目标的拉取请求或手动触发时，使用仓库锁定的 Paseo 版本执行以下检查。
 
 - `extension`（`ubuntu-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。
-- `cross-platform`（`windows-latest`、`macos-latest`，非定时任务时运行）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
+- `cross-platform`（`windows-latest`、`macos-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
 
-定时任务在 `extension` 检查前会先执行 `pnpm upstream:update`，用于在临时运行器上验证与上游最新正式版的兼容性，且工作流仅持有 `contents: read` 权限，不会改动分支。
+### 上游兼容性检查
+
+[Upstream compatibility](../.github/workflows/upstream.yml) 每天北京时间 13:17（UTC 05:17）运行，也可在 Actions 页面手动触发。运行摘要会显示 `.paseo-release.json` 锁定的版本和 GitHub 上最新的正式版。
+
+版本相同时跳过构建。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG"` 切换到检测到的版本，再运行与 `extension` 相同的检查并上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
 
 ### VS Code 集成测试
 
@@ -111,7 +115,7 @@ pnpm test
 
 确认无误后，请将 `upstream/paseo` 子模块指针、`.paseo-release.json` 以及同步更新后的 README 上游徽章一并提交。
 
-每日定时 CI 报错时，优先检查日志中首个失配的锚点或集成点：补丁与适配逻辑集中在 [scripts/adapt.mjs](../scripts/adapt.mjs)、`webview/` 与 `src/`，详见 [Web 差异说明](web-diff-summary.md)。
+上游兼容性检查报错时，优先检查日志中首个失配的锚点或集成点。补丁与适配逻辑集中在 [scripts/adapt.mjs](../scripts/adapt.mjs)、`webview/` 与 `src/`，详见 [Web 差异说明](web-diff-summary.md)。
 
 ## 自动发布
 

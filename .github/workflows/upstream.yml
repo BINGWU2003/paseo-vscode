@@ -1,0 +1,66 @@
+name: Upstream compatibility
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      changed: ${{ steps.check.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare the latest stable Paseo release with the lock
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          locked=$(jq -er .tag .paseo-release.json)
+          tag=$(gh api repos/getpaseo/paseo/releases/latest --jq '.tag_name')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          changed=false
+          if [[ "$tag" != "$locked" ]]; then
+            changed=true
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "Paseo — locked: $locked · latest stable: [$tag](https://github.com/getpaseo/paseo/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
+
+  compatibility:
+    needs: release
+    if: needs.release.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Switch to the detected release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: pnpm upstream:update --tag "$TAG"
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm ext:package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paseo-for-vscode
+          path: '*.vsix'
+          if-no-files-found: error
