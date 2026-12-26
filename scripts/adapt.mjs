@@ -36,6 +36,18 @@ export function adapt(app) {
     ['window.open(url, "_blank", "noopener,noreferrer");', 'openExternal(url);'],
   ])
   // Before the first message, the new workspace screen owns a draft outside the tab layout.
+  // Keep the opaque ID on the draft only. The upstream serializer sends path and lines.
+  patch('src/attachments/types.ts', [
+    ['{ kind: "line_range"; startLine: number; endLine: number };', '{ kind: "line_range"; startLine: number; endLine: number; referenceId?: string };'],
+  ])
+  patch('src/attachments/workspace-file.ts', [
+    ['  return alreadyAttached ? current : [...current, attachment];', [
+      '  if (alreadyAttached && attachment.selection.kind === "line_range" && attachment.selection.referenceId) {',
+      '    return current.map(candidate => candidate.kind === "workspace_file" && getWorkspaceFileAttachmentKey(candidate) === attachmentKey ? attachment : candidate);',
+      '  }',
+      '  return alreadyAttached ? current : [...current, attachment];',
+    ].join('\n')],
+  ])
   patch('src/screens/new-workspace-screen.tsx', [
     ['import { useAgentInputDraft }', [
       'import { appendWorkspaceFileAttachment, createWorkspaceFileAttachment } from "@/attachments/workspace-file";',
@@ -128,7 +140,7 @@ export function adapt(app) {
       '  if (input.attachment.kind === "workspace_file") {',
       '    const { path, selection } = input.attachment;',
       '    openWorkspaceFile(selection.kind === "line_range"',
-      '      ? { path, lineStart: selection.startLine, lineEnd: selection.endLine }',
+      '      ? { path, lineStart: selection.startLine, lineEnd: selection.endLine, referenceId: selection.referenceId }',
       '      : { path });',
       '    return;',
       '  }',
@@ -164,10 +176,14 @@ export function adapt(app) {
   patch('src/app/_layout.tsx', [
     ['function OpenProjectListener() {', [
       'import { listenForProjects } from "@/vscode/projects";',
+      'import { onHostMessage } from "@/vscode/bootstrap";',
       'import { generateDraftId } from "@/stores/draft-keys";',
       'import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";',
       'import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";',
       'function VSCodeProjects() {',
+      '  useEffect(() => onHostMessage(message => {',
+      '    if (message.type === "retryConnection") getHostRuntimeStore().ensureConnectedAll({ verify: true });',
+      '  }), []);',
       '  const serverId = useEarliestOnlineHostServerId();',
       '  const hydrated = useHasHydratedWorkspaces(serverId);',
       '  const open = useOpenProject(serverId);',
@@ -202,22 +218,33 @@ export function adapt(app) {
   patch('src/app/index.tsx', [
     ['const isDesktop =', [
       'import { useSessionStore } from "@/stores/session-store";',
-      'import { folders, windows } from "@/vscode/bootstrap";',
-      'import { matchWorkspace } from "@/vscode/match";',
-      'import { buildHostWorkspaceRoute } from "@/utils/host-routes";',
+      'import { folders } from "@/vscode/bootstrap";',
+      'import { startupDestination } from "@/vscode/projects";',
+      'import { buildHostWorkspaceRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";',
       'const isDesktop =',
     ].join('\n')],
     ['  const startupRoute =', [
       '  const hydrated = useHasHydratedWorkspaces(anyOnlineHostServerId);',
-      '  const workspaceId = useSessionStore(state => anyOnlineHostServerId &&',
-      '    matchWorkspace(folders, state.sessions[anyOnlineHostServerId]?.workspaces.values() ?? [], windows));',
+      '  const [selection, setSelection] = React.useState<{ serverId: string; target: Awaited<ReturnType<typeof startupDestination>> }>();',
+      '  React.useEffect(() => {',
+      '    const serverId = anyOnlineHostServerId;',
+      '    if (!serverId || !hydrated || !folders.length) return;',
+      '    let active = true;',
+      '    const session = useSessionStore.getState().sessions[serverId];',
+      '    void startupDestination(session).then(target => {',
+      '      if (active) setSelection({ serverId, target });',
+      '    });',
+      '    return () => { active = false; };',
+      '  }, [anyOnlineHostServerId, hydrated]);',
       '  const startupRoute =',
     ].join('\n')],
     ['  if (startupRoute.kind === "redirect") {', [
       '  if (startupRoute.kind === "redirect") {',
       '    if (folders.length && anyOnlineHostServerId) {',
-      '      if (!hydrated) return splash;',
-      '      if (workspaceId) return <Redirect href={buildHostWorkspaceRoute(anyOnlineHostServerId, workspaceId)} />;',
+      '      if (!hydrated || selection?.serverId !== anyOnlineHostServerId) return splash;',
+      '      const { target, serverId } = selection;',
+      '      if (target && "workspace" in target) return <>{splash}<Redirect href={buildHostWorkspaceRoute(serverId, target.workspace.id)} /></>;',
+      '      if (target) return <>{splash}<Redirect href={buildNewWorkspaceRoute({ serverId, projectId: target.project.projectId, sourceDirectory: target.root, displayName: target.project.projectDisplayName })} /></>;',
       '    }',
     ].join('\n')],
   ])

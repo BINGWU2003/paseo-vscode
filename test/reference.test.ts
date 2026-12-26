@@ -1,5 +1,6 @@
+import type { Selection, TextDocument, TextEditor } from 'vscode'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildEditorReferences, buildFileUriReferences } from '../src/reference'
+import { buildEditorReferences, buildFileUriReferences, createSelectionHistory } from '../src/reference'
 import { resolveInsertTarget } from '../src/target'
 
 describe('reference extraction', () => {
@@ -63,6 +64,55 @@ describe('reference extraction', () => {
       { fsPath: '/workspace/src/index.ts', relativePath: 'src/index.ts' },
     ])
     expect(() => buildFileUriReferences([{ scheme: 'untitled', fsPath: 'Untitled-1' }], () => undefined)).toThrow()
+  })
+})
+
+describe('selection history', () => {
+  function editor(fsPath: string, selection: { start: { line: number, character: number }, end: { line: number, character: number }, isEmpty: boolean }, text: string) {
+    return {
+      document: {
+        uri: { scheme: 'file', fsPath },
+        getText: () => text,
+      },
+      selection,
+    } as unknown as TextEditor
+  }
+
+  it('restores exact selections when validateRange returns an equal range and rejects clamped ranges', () => {
+    const history = createSelectionHistory()
+    const selection = { start: { line: 4, character: 2 }, end: { line: 4, character: 10 }, isEmpty: false }
+    const [captured] = history.capture(editor('/repo/a.ts', selection, 'foo(bar)'), '/repo')
+    const request = { type: 'openFile' as const, id: '1', path: 'a.ts', root: '/repo', line: 5, endLine: 5, referenceId: captured.referenceId }
+    const same = {
+      uri: { fsPath: '/repo/a.ts' },
+      validateRange: (range: Selection) => ({ start: { ...range.start }, end: { ...range.end } }),
+      getText: () => 'foo(bar)',
+    } as unknown as TextDocument
+    expect(history.restore(request, same)).toBe(selection)
+
+    const clamped = {
+      uri: { fsPath: '/repo/a.ts' },
+      validateRange: () => ({ start: { line: 2, character: 0 }, end: { line: 2, character: 8 } }),
+      getText: () => 'foo(bar)',
+    } as unknown as TextDocument
+    expect(history.restore(request, clamped)).toBeNull()
+  })
+
+  it('returns undefined for evicted IDs or mismatched files and line ranges', () => {
+    const history = createSelectionHistory()
+    const selection = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 }, isEmpty: false }
+    const [first] = history.capture(editor('/repo/a.ts', selection, 'abc'), '/repo')
+    const doc = {
+      uri: { fsPath: '/repo/b.ts' },
+      validateRange: (range: Selection) => range,
+      getText: () => 'abc',
+    } as unknown as TextDocument
+    expect(history.restore({ type: 'openFile', id: '1', path: 'b.ts', root: '/repo', line: 1, endLine: 1, referenceId: first.referenceId }, doc)).toBeUndefined()
+    expect(history.restore({ type: 'openFile', id: '2', path: 'a.ts', root: '/repo', line: 2, endLine: 2, referenceId: first.referenceId }, { ...doc, uri: { fsPath: '/repo/a.ts' } } as unknown as TextDocument)).toBeUndefined()
+
+    for (let i = 0; i < 256; i++)
+      history.capture(editor('/repo/a.ts', selection, `v${i}`), '/repo')
+    expect(history.restore({ type: 'openFile', id: '3', path: 'a.ts', root: '/repo', line: 1, endLine: 1, referenceId: first.referenceId }, { ...doc, uri: { fsPath: '/repo/a.ts' } } as unknown as TextDocument)).toBeUndefined()
   })
 })
 

@@ -1,4 +1,4 @@
-import { send } from '../vscode/bootstrap'
+import { onHostMessage, send } from '../vscode/bootstrap'
 
 const sockets = new Map<string, HostSocket>()
 
@@ -25,8 +25,10 @@ class HostSocket extends EventTarget {
   }
 }
 
-window.addEventListener('message', ({ data: event }) => {
-  const socket = sockets.get(event?.id)
+onHostMessage((event) => {
+  if (!('id' in event) || !event.id)
+    return
+  const socket = sockets.get(event.id)
   if (!socket)
     return
   switch (event.type) {

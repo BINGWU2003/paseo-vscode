@@ -12,12 +12,13 @@ export interface ProjectTarget {
   channel: string
   serverId: string
   canNavigate?: boolean
-  add: (folder: string, automatic: boolean, navigate: boolean, forReference?: boolean) => PromiseLike<boolean>
+  // A reference may resolve to an existing checkout above the requested folder.
+  add: (folder: string, automatic: boolean, navigate: boolean, forReference?: boolean) => PromiseLike<boolean | string>
 }
 
 // Sidebar and editor can receive the same initial snapshot or reconnect during a prompt.
 export function createWorkspaceSync(prompt: (folder: string) => PromiseLike<boolean>) {
-  const decisions = new Map<string, PromiseLike<boolean> | 'sent'>()
+  const decisions = new Map<string, PromiseLike<boolean> | 'pending' | 'added'>()
   return async function sync(
     target: ProjectTarget,
     folders: string[],
@@ -34,20 +35,23 @@ export function createWorkspaceSync(prompt: (folder: string) => PromiseLike<bool
       const key = JSON.stringify([target.serverId, mode, folder])
       const decision = decisions.get(key) ?? (mode === 'always' ? Promise.resolve(true) : prompt(folder))
       decisions.set(key, decision)
-      if (decision !== 'sent' && !await decision)
+      if (typeof decision !== 'string' && !await decision)
         continue
       if (!current())
         return
       // A second view may have handled this folder while both awaited the same prompt.
-      if (decisions.get(key) === 'sent') {
+      if (typeof decisions.get(key) === 'string') {
         navigate = false
         continue
       }
-      decisions.set(key, 'sent')
-      if (await target.add(folder, true, navigate))
+      decisions.set(key, 'pending')
+      if (await target.add(folder, true, navigate)) {
+        decisions.set(key, 'added')
         navigate = false
-      else
+      }
+      else {
         decisions.delete(key)
+      }
     }
   }
 }

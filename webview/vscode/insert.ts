@@ -1,18 +1,12 @@
-import { send, windows } from './bootstrap'
+import type { HostMessage, ReferenceItem } from './protocol'
+import { onHostMessage, send, windows } from './bootstrap'
 import { setWorkspaceRoot } from './editor'
-
-export interface ReferenceItem {
-  fsPath: string
-  relativePath: string
-  startLine?: number
-  endLine?: number
-}
 
 export interface AttachmentInput {
   path: string
   selection:
     | { kind: 'whole_file' }
-    | { kind: 'line_range', startLine: number, endLine: number }
+    | { kind: 'line_range', startLine: number, endLine: number, referenceId?: string }
 }
 
 type InsertHandler = (items: AttachmentInput[]) => Promise<boolean>
@@ -59,23 +53,23 @@ export function toAttachments(items: ReferenceItem[], root: string | null, isWin
     attachments.push({
       path,
       selection: hasRange
-        ? { kind: 'line_range', startLine: item.startLine!, endLine: item.endLine! }
+        ? { kind: 'line_range', startLine: item.startLine!, endLine: item.endLine!, referenceId: item.referenceId }
         : { kind: 'whole_file' },
     })
   }
   return attachments
 }
 
-function onMessage(event: MessageEvent) {
-  if (event.data?.type !== 'insertReference' || !Array.isArray(event.data.items))
+function onMessage(message: HostMessage) {
+  if (message.type !== 'insertReference')
     return
-  const id = event.data.id
+  const { id, targetId, items } = message
   const handler = activeHandler
-  if (!handler || event.data.targetId !== activeTargetId) {
+  if (!handler || targetId !== activeTargetId) {
     send({ type: 'insertResult', id, inserted: false })
     return
   }
-  const attachments = toAttachments(event.data.items, activeRoot)
+  const attachments = toAttachments(items, activeRoot)
   if (!attachments.length) {
     send({ type: 'insertResult', id, inserted: false })
     return
@@ -88,7 +82,7 @@ function onMessage(event: MessageEvent) {
 
 export function registerComposerInsert(root: string | null, handler: InsertHandler) {
   if (!listening) {
-    window.addEventListener('message', onMessage)
+    onHostMessage(onMessage)
     listening = true
   }
   activeHandler = handler

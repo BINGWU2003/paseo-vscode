@@ -1,8 +1,10 @@
+import type { FileOpenMode } from '../webview/vscode/protocol'
+
 function escape(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-export function renderHtml(html: string, base: string, source: string, config: { endpoint: string, folders: string[], windows: boolean, channel?: string }) {
+export function renderHtml(html: string, base: string, source: string, config: { endpoint: string, folders: string[], windows: boolean, channel?: string, fileOpenMode?: FileOpenMode }) {
   const csp = [
     'default-src \'none\'',
     'base-uri \'none\'',

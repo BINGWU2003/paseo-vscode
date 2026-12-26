@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws'
 import { authenticateHello, createBridge, parseEndpoint } from '../src/daemon'
 import { createEditorAccess } from '../src/editor'
 import { renderHtml } from '../src/html'
-import { matchWorkspace } from '../webview/vscode/match'
+import { closestRoots } from '../webview/vscode/match'
 
 describe('workspace daemon', () => {
   it('maps wildcard listeners to loopback and rejects remote addresses and URL components', () => {
@@ -77,11 +77,28 @@ it('rewrites Expo root URLs and safely encodes the workspace config', () => {
   expect(html).toContain('Content-Security-Policy')
 })
 
+function matchWorkspace(folders: string[], entries: { id: string, workspaceDirectory: string }[], windows: boolean) {
+  return closestRoots(folders, entries, w => w.workspaceDirectory, windows)[0]?.id ?? null
+}
+
 it('matches exact workspace and worktree roots using the workspace host OS', () => {
   const entries = [{ id: 'main', workspaceDirectory: 'D:/Code' }, { id: 'worktree', workspaceDirectory: 'D:/Code/topic' }]
   expect(matchWorkspace(['d:\\code\\topic\\'], entries, true)).toBe('worktree')
   expect(matchWorkspace(['D:/code/topic'], entries, false)).toBeNull()
-  expect(matchWorkspace(['D:/Code/a'], entries, true)).toBeNull()
+  expect(matchWorkspace(['D:/Code/a'], entries, true)).toBe('main')
+})
+
+it('uses the first matching folder and its deepest checkout on a directory boundary', () => {
+  const entries = [
+    { id: 'repo', workspaceDirectory: '/repo/' },
+    { id: 'nested', workspaceDirectory: '/repo/.trees/one' },
+    { id: 'linked', workspaceDirectory: '/repo-topic' },
+  ]
+  expect(matchWorkspace(['/other', '/repo/.trees/one/src', '/repo'], entries, false)).toBe('nested')
+  expect(matchWorkspace(['/repo-topic/apps'], entries, false)).toBe('linked')
+  expect(matchWorkspace(['/repo-other'], entries, false)).toBeNull()
+  expect(matchWorkspace(['/Repo/src'], entries, false)).toBeNull()
+  expect(matchWorkspace(['/tmp'], [{ id: 'root', workspaceDirectory: '/' }], false)).toBe('root')
 })
 
 describe('editor access', () => {
@@ -135,6 +152,19 @@ describe('editor access', () => {
     expect(await resolveEditorFile([root], base, 'outside')).toBe(file)
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(await createEditorAccess(confirm).resolveEditorFile([root], root, outside)).toBeUndefined()
+  })
+
+  it('limits workspace-only opens to files whose real path stays inside a workspace folder', async () => {
+    const { remember, resolveEditorFile } = createEditorAccess(confirm)
+    await remember([outside])
+    await symlink(base, join(root, 'escape'), 'junction')
+    expect(await resolveEditorFile([root, other], root, 'inside', { workspaceOnly: true })).toBe(join(root, 'inside'))
+    expect(await resolveEditorFile([root, other], root, join(other, 'inside'), { workspaceOnly: true })).toBe(join(other, 'inside'))
+    expect(await resolveEditorFile([root], root, outside, { workspaceOnly: true })).toBeUndefined()
+    expect(await resolveEditorFile([root], root, '../outside', { workspaceOnly: true })).toBeUndefined()
+    expect(await resolveEditorFile([root], root, 'escape/outside', { workspaceOnly: true })).toBeUndefined()
+    expect(await resolveEditorFile([root], base, 'missing-outside', { workspaceOnly: true })).toBeUndefined()
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it('reports deleted files and invalid targets without prompting', async () => {

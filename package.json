@@ -102,6 +102,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "paseo.diagnostics",
+        "category": "Paseo",
+        "title": "Show Diagnostics"
+      },
+      {
         "command": "paseo.setPassword",
         "category": "Paseo",
         "title": "Set Daemon Password"
@@ -121,6 +126,10 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "paseo.diagnostics",
+          "when": "view == paseo.chat"
+        },
         {
           "command": "paseo.addProject",
           "when": "view == paseo.chat",
@@ -167,6 +176,12 @@
           "default": "",
           "scope": "machine",
           "description": "Loopback TCP address of the Paseo daemon on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read PASEO_VSCODE_ENDPOINT, Paseo's config.json, or default to 127.0.0.1:6767."
+        },
+        "paseo.fileOpenMode": {
+          "type": "string",
+          "enum": ["vscode", "auto", "preview"],
+          "default": "vscode",
+          "description": "Control how chat file links open: vscode opens workspace and approved local files in VS Code, auto opens workspace files in VS Code and other files in Paseo preview, and preview always uses Paseo's built-in file preview. Code reference attachments always jump back to VS Code."
         }
       }
     }

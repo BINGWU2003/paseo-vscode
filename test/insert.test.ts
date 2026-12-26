@@ -50,6 +50,20 @@ it('uses the first file’s project when unassigned and ignores intermediate des
   expect(current.insert).toHaveBeenCalledExactlyOnceWith(files, 'new')
 })
 
+it('waits for the resolved worktree, skipping the parent repository during navigation', async () => {
+  vi.useFakeTimers()
+  const current = view(null)
+  const page = { ...current, projects: { ...current.projects, add: async () => '/repo/topic' } }
+  const result = insertReferences(page, [{ fsPath: '/repo/topic/app/a.ts', relativePath: 'a.ts' }], () => '/repo/topic/app')
+  page.composer = { root: '/repo', targetId: 'parent' }
+  await vi.advanceTimersByTimeAsync(100)
+  expect(page.insert).not.toHaveBeenCalled()
+  page.composer = { root: '/repo/topic', targetId: 'topic' }
+  await vi.advanceTimersByTimeAsync(11000)
+  expect(await result).toBe('inserted')
+  expect(page.insert).toHaveBeenCalledWith(expect.any(Array), 'topic')
+})
+
 it('never falls back to an unassigned draft after timeout', async () => {
   vi.useFakeTimers()
   const current = view(null)

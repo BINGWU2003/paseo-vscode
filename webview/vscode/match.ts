@@ -3,12 +3,27 @@ export function folderKey(value: string, windows: boolean) {
   return path.replace(/\/+$/, '') || '/'
 }
 
-export function matchWorkspace(folders: string[], workspaces: Iterable<{ id: string, workspaceDirectory: string }>, windows: boolean) {
-  const entries = [...workspaces]
+export function closestRoots<T>(folders: string[], entries: T[], rootOf: (entry: T) => string, windows: boolean) {
   for (const folder of folders) {
-    const match = entries.find(w => w.workspaceDirectory && folderKey(w.workspaceDirectory, windows) === folderKey(folder, windows))
-    if (match)
-      return match.id
+    if (!folder)
+      continue
+    const key = folderKey(folder, windows)
+    const matches: T[] = []
+    let depth = 0
+    for (const entry of entries) {
+      const path = rootOf(entry)
+      if (!path)
+        continue
+      const root = folderKey(path, windows)
+      if (root.length < depth || (key !== root && !key.startsWith(root === '/' ? '/' : `${root}/`)))
+        continue
+      if (root.length > depth)
+        matches.length = 0
+      matches.push(entry)
+      depth = root.length
+    }
+    if (matches.length)
+      return matches
   }
-  return null
+  return []
 }
