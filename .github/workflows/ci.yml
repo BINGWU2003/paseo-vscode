@@ -5,8 +5,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '17 5 * * *'
 
 permissions:
   contents: read
@@ -25,9 +23,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Check compatibility with the latest stable Paseo
-        if: github.event_name == 'schedule'
-        run: pnpm upstream:update
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
@@ -38,7 +33,6 @@ jobs:
           path: '*.vsix'
 
   cross-platform:
-    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
