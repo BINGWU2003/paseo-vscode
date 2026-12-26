@@ -1,5 +1,23 @@
 # paseo-for-vscode
 
+## 0.4.0
+
+### Minor Changes
+
+- [#21](https://github.com/BINGWU2003/paseo-vscode/pull/21) [`4a6d258`](https://github.com/BINGWU2003/paseo-vscode/commit/4a6d258b5237b0271c3fe471e9f119d08d6e4873) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 新增中英文连接状态页和 `Paseo: Show Diagnostics` 命令。Daemon 延迟启动时自动重试，同地址断线后就地重连。密码错误或地址配置异常时，可直接从状态页处理。
+
+- [#21](https://github.com/BINGWU2003/paseo-vscode/pull/21) [`4a6d258`](https://github.com/BINGWU2003/paseo-vscode/commit/4a6d258b5237b0271c3fe471e9f119d08d6e4873) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 新增 `paseo.fileOpenMode` 设置项（支持 `vscode`、`auto`、`preview`，默认 `vscode`），用于控制聊天中文件链接在 VS Code 或 Paseo 内置预览中的打开方式，修改设置时就地生效且不重载视图；代码引用附件继续优先跳回 VS Code。
+
+- [#21](https://github.com/BINGWU2003/paseo-vscode/pull/21) [`4a6d258`](https://github.com/BINGWU2003/paseo-vscode/commit/4a6d258b5237b0271c3fe471e9f119d08d6e4873) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 支持工作区子目录、嵌套 Git worktree 与已注册项目的最深路径智能匹配，启动、自动同步与首次代码引用共用同一匹配规则；存在多个同等深度的候选工作区时弹出原生选择框。
+  
+  输入框中的草稿代码引用附件现在会按引用 ID 在宿主侧校验原文并精确恢复选区列范围；若引用代码已修改，跳转时会给出提示并定位到原始行首。已发送消息中的附件继续按行范围跳转。
+
+### Patch Changes
+
+- [#21](https://github.com/BINGWU2003/paseo-vscode/pull/21) [`4a6d258`](https://github.com/BINGWU2003/paseo-vscode/commit/4a6d258b5237b0271c3fe471e9f119d08d6e4873) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 增删工作区目录时，Paseo 会就地同步项目，保留当前对话和草稿。自动添加项目失败后，下次同步可重新尝试。点击文件链接或附件时，优先跳到已显示该文件的编辑器分组。
+  
+  重连或切换页面后，Paseo 会忽略旧页面发来的引用、文件跳转和连接消息。手动添加项目和通过引用切换项目时，扩展会等待实际处理结果，避免页面切换导致回执丢失。
+
 ## 0.3.5
 
 ### Patch Changes
