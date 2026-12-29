@@ -67,7 +67,10 @@ try {
   cli('stop')
   const env = { ...process.env, PASEO_VSCODE_ENDPOINT: endpoint }
   delete env.ELECTRON_RUN_AS_NODE
+  // The downloaded Electron build has no installed sandbox helper or desktop keyring on hosted Linux runners.
+  const headlessLinux = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true'
   child = spawn(exe, [
+    ...(headlessLinux ? ['--no-sandbox', '--disable-gpu', '--password-store=basic'] : []),
     `--user-data-dir=${join(temp, 'profile')}`,
     `--extensions-dir=${join(temp, 'extensions')}`,
     `--extensionDevelopmentPath=${process.env.PASEO_TEST_EXTENSION_PATH || process.cwd()}`,
@@ -79,15 +82,25 @@ try {
     '--skip-release-notes',
     `--remote-debugging-port=${new URL(debug).port}`,
     workspace,
-  ], { env, windowsHide: true, stdio: 'ignore' })
-  child.on('error', error => console.error(error.message))
-  for (let i = 0; i < 120; i++) {
-    if (child.exitCode !== null)
-      throw new Error('VS Code exited before loading the extension')
-    if (await fetch(`${debug}/json/version`).then(r => r.ok, () => false))
+  ], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+  let startupLog = ''
+  function captureStartup(chunk) {
+    startupLog = (startupLog + chunk).slice(-4000)
+  }
+  child.stderr.on('data', captureStartup)
+  await once(child, 'spawn')
+  const deadline = Date.now() + 60000
+  while (true) {
+    if (child.exitCode !== null || child.signalCode !== null)
+      throw new Error(`VS Code exited during startup (${child.signalCode ?? child.exitCode})\n${startupLog}`)
+    if (Date.now() >= deadline)
+      throw new Error(`VS Code debugging endpoint did not start within 60s\n${startupLog}`)
+    if (await fetch(`${debug}/json/version`, { signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false))
       break
     await delay(500)
   }
+  child.stderr.off('data', captureStartup)
+  child.stderr.resume()
   browser = await chromium.connectOverCDP(debug)
   const context = browser.contexts()[0]
   let page
@@ -337,9 +350,9 @@ finally {
     await session.send('Browser.close').catch(() => {})
     await browser.close()
   }
-  if (child && child.exitCode === null) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     await Promise.race([once(child, 'exit'), delay(2500)])
-    if (child.exitCode === null)
+    if (child.exitCode === null && child.signalCode === null)
       child.kill()
   }
   cli('stop')
