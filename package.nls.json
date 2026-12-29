@@ -1,0 +1,15 @@
+{
+  "addProject": "Add Project",
+  "open": "Open Sidebar",
+  "editor": "Open in Editor",
+  "insert": "Reference in Paseo",
+  "refresh": "Reconnect",
+  "diagnostics": "Show Diagnostics",
+  "status": "Connection Status",
+  "pair": "Pair Device",
+  "forgetPairing": "Forget Pairing",
+  "copyDiagnostics": "Copy Diagnostics",
+  "autoOpenWorkspace": "Add unmatched VS Code workspace folders to Paseo on the workspace host: prompt asks first, always adds automatically, and never requires manual addition.",
+  "endpoint": "Loopback TCP address of the Paseo daemon on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read PASEO_VSCODE_ENDPOINT, Paseo's config.json, or default to 127.0.0.1:6767.",
+  "fileOpenMode": "Control how chat file links open: vscode opens workspace and approved local files in VS Code, auto opens workspace files in VS Code and other files in Paseo preview, and preview always uses Paseo's built-in file preview. Code reference attachments always jump back to VS Code."
+}

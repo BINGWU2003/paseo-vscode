@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { createEvents } from '../src/events'
 import { insertReferences } from '../src/insert'
 
 const items = [{ fsPath: '/repo/src/a.ts', relativePath: 'src/a.ts', startLine: 2, endLine: 4 }]
@@ -6,6 +7,7 @@ const folder = () => '/repo'
 
 function view(root: string | null) {
   return {
+    events: createEvents(),
     visible: () => true,
     composer: { root, targetId: 'original' },
     projects: { channel: 'c', serverId: 'local', add: vi.fn(async () => true) },
@@ -42,9 +44,11 @@ it('uses the first file’s project when unassigned and ignores intermediate des
   await vi.advanceTimersByTimeAsync(100)
   expect(current.projects.add).toHaveBeenCalledExactlyOnceWith('/repo', false, true, true)
   current.composer = { root: '/two', targetId: 'wrong' }
+  current.events.emit()
   await vi.advanceTimersByTimeAsync(100)
   expect(current.insert).not.toHaveBeenCalled()
   current.composer = { root: '/repo', targetId: 'new' }
+  current.events.emit()
   await vi.advanceTimersByTimeAsync(100)
   expect(await result).toBe('inserted')
   expect(current.insert).toHaveBeenCalledExactlyOnceWith(files, 'new')
@@ -56,9 +60,11 @@ it('waits for the resolved worktree, skipping the parent repository during navig
   const page = { ...current, projects: { ...current.projects, add: async () => '/repo/topic' } }
   const result = insertReferences(page, [{ fsPath: '/repo/topic/app/a.ts', relativePath: 'a.ts' }], () => '/repo/topic/app')
   page.composer = { root: '/repo', targetId: 'parent' }
+  page.events.emit()
   await vi.advanceTimersByTimeAsync(100)
   expect(page.insert).not.toHaveBeenCalled()
   page.composer = { root: '/repo/topic', targetId: 'topic' }
+  page.events.emit()
   await vi.advanceTimersByTimeAsync(11000)
   expect(await result).toBe('inserted')
   expect(page.insert).toHaveBeenCalledWith(expect.any(Array), 'topic')

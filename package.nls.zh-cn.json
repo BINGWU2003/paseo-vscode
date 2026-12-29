@@ -1,0 +1,15 @@
+{
+  "open": "打开侧栏",
+  "editor": "在编辑器中打开",
+  "addProject": "添加项目",
+  "insert": "引用到 Paseo",
+  "refresh": "重新连接",
+  "diagnostics": "显示诊断信息",
+  "status": "连接状态",
+  "pair": "配对设备",
+  "forgetPairing": "忘记配对",
+  "copyDiagnostics": "复制诊断信息",
+  "autoOpenWorkspace": "将未匹配的工作区添加到 Paseo。prompt 先询问，always 自动添加，never 仅手动添加。",
+  "endpoint": "工作区主机回环地址，例如 127.0.0.1:6767。留空则依次读取环境变量、Daemon 配置和默认地址。",
+  "fileOpenMode": "聊天中的文件链接可通过 VS Code、自动模式或 Paseo 预览打开。代码引用附件始终跳回 VS Code。"
+}

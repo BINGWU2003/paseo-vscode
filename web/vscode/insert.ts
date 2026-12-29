@@ -1,4 +1,4 @@
-import type { HostMessage, ReferenceItem } from './protocol'
+import type { HostMessage, ReferenceItem } from '../../shared/protocol'
 import { onHostMessage, send, windows } from './bootstrap'
 import { setWorkspaceRoot } from './editor'
 

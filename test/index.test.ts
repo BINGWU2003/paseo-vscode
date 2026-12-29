@@ -5,12 +5,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
-import { authenticateHello, createBridge, parseEndpoint } from '../src/daemon'
+import { closestRoots } from '../shared/paths'
+import { parseEndpoint } from '../src/daemon'
 import { createEditorAccess } from '../src/editor'
 import { renderHtml } from '../src/html'
-import { closestRoots } from '../webview/vscode/match'
+import { deviceHello } from '../src/pairing'
+import { createBridge } from '../src/transport'
+import { generateDeviceKeypair } from '../upstream/paseo/packages/client/src/device-auth'
 
 describe('workspace daemon', () => {
+  const key = generateDeviceKeypair()
+  const device = { key, serverId: 'test', daemonPublicKeyB64: 'daemon', credentialId: 'cred' }
   it('maps wildcard listeners to loopback and rejects remote addresses and URL components', () => {
     expect(parseEndpoint('0.0.0.0:6767')).toBe('127.0.0.1:6767')
     expect(parseEndpoint('[::]:6767')).toBe('[::1]:6767')
@@ -19,12 +24,11 @@ describe('workspace daemon', () => {
   })
 
   it('authenticates only a Paseo hello', () => {
-    expect(() => authenticateHello('{"type":"other"}', 'private')).toThrow()
-    const hello = { type: 'hello', protocolVersion: 1, clientId: 'test', capabilities: { compression: true } }
-    expect(JSON.parse(authenticateHello(JSON.stringify(hello), 'a b'))).toEqual({
-      ...hello,
-      auth: { kind: 'password', password: 'a b' },
-    })
+    expect(() => deviceHello('{}', key)).toThrow()
+    const hello = JSON.parse(deviceHello(JSON.stringify({ type: 'hello', protocolVersion: 1, invite: 'ignored', auth: { kind: 'password' } }), key))
+    expect(hello.device.publicKeyB64).toBe(key.publicKeyB64)
+    expect(hello.auth).toBeUndefined()
+    expect(hello.invite).toBeUndefined()
   })
 
   it('pins connections, injects host credentials and passes binary frames both ways', async () => {
@@ -36,7 +40,7 @@ describe('workspace daemon', () => {
     const endpoint = `127.0.0.1:${address.port}`
     const id = randomUUID()
     const events: object[] = []
-    const bridge = createBridge(endpoint, 'p@ss word', event => events.push(event))
+    const bridge = createBridge(endpoint, device, event => events.push(event), vi.fn())
     try {
       bridge.receive({ type: 'connect', id, data: 'ws://localhost:1/ws' })
       expect(events.pop()).toMatchObject({ type: 'close', code: 1008 })
@@ -46,14 +50,19 @@ describe('workspace daemon', () => {
       await expect.poll(() => events[0]).toEqual({ id, type: 'open' })
       const hello = once(peer, 'message')
       bridge.receive({ id, type: 'send', data: '{"type":"hello","protocolVersion":1}' })
-      expect(JSON.parse(String((await hello)[0])).auth.password).toEqual('p@ss word')
+      expect(JSON.parse(String((await hello)[0])).device.publicKeyB64).toBe(key.publicKeyB64)
+      peer.send(JSON.stringify({ type: 'hello.challenge', nonce: 'nonce', serverId: 'test', daemonPublicKeyB64: 'daemon' }))
+      await once(peer, 'message')
+      peer.send(JSON.stringify({ type: 'session', message: { type: 'status', payload: { status: 'server_info', serverId: 'test', currentCredentialId: 'cred' } } }))
+      await expect.poll(() => events.length).toBe(2)
+      events.pop()
       const binary = once(peer, 'message')
       const payload = Uint8Array.of(7, 0, 255)
       bridge.receive({ id, type: 'send', data: payload.buffer })
       expect([...(await binary)[0]]).toEqual([...payload])
       peer.send(payload)
       await expect.poll(() => events[1]).toEqual({ id, type: 'message', data: payload.buffer })
-      expect(JSON.stringify(events)).not.toContain('p@ss word')
+      expect(JSON.stringify(events)).not.toContain('privateKeyBytes')
       bridge.receive({ id, type: 'close' })
       await expect.poll(() => events[2]).toMatchObject({ type: 'close' })
     }

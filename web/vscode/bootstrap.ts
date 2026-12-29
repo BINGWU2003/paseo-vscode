@@ -1,5 +1,5 @@
-import type { FileOpenMode, HostMessage, ViewMessage } from './protocol'
-import { isConnectionAction, isFileOpenMode, isHostMessage } from './protocol'
+import type { FileOpenMode, HostMessage, ViewMessage } from '../../shared/protocol'
+import { isConnectionAction, isFileOpenMode, isHostMessage } from '../../shared/protocol'
 
 declare function acquireVsCodeApi(): { postMessage: (message: object) => void }
 
@@ -84,3 +84,6 @@ if (load) {
   metro.__loadBundleAsync = path =>
     load(path.startsWith('/_expo/') ? assetBase + path : path)
 }
+
+for (const event of ['focus', 'pointerdown', 'focusin'])
+  window.addEventListener(event, () => send({ type: 'activity' }), true)

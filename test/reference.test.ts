@@ -1,5 +1,6 @@
 import type { Selection, TextDocument, TextEditor } from 'vscode'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createEvents } from '../src/events'
 import { buildEditorReferences, buildFileUriReferences, createSelectionHistory } from '../src/reference'
 import { resolveInsertTarget } from '../src/target'
 
@@ -117,6 +118,7 @@ describe('selection history', () => {
 })
 
 describe('resolveInsertTarget', () => {
+  const events = createEvents()
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -127,7 +129,7 @@ describe('resolveInsertTarget', () => {
     const open = vi.fn(async () => {
       visible = true
     })
-    expect(await resolveInsertTarget(views, undefined, open, () => 'sidebar')).toBe('sidebar')
+    expect(await resolveInsertTarget(views, undefined, open, () => 'sidebar', events)).toBe('sidebar')
     expect(open).toHaveBeenCalledOnce()
   })
 
@@ -137,7 +139,7 @@ describe('resolveInsertTarget', () => {
       ['panel', { visible: () => true, composer: { root: '/repo', targetId: 'id' } }],
     ])
     const open = vi.fn(async () => {})
-    expect(await resolveInsertTarget(views, 'sidebar', open, () => 'sidebar')).toBe('panel')
+    expect(await resolveInsertTarget(views, 'sidebar', open, () => 'sidebar', events)).toBe('panel')
     expect(open).not.toHaveBeenCalled()
   })
 
@@ -145,7 +147,7 @@ describe('resolveInsertTarget', () => {
     vi.useFakeTimers()
     const state: { visible: () => boolean, composer?: { root: string, targetId: string } } = { visible: () => true }
     const views = new Map<string, typeof state>()
-    const result = resolveInsertTarget(views, undefined, async () => {}, () => views.keys().next().value)
+    const result = resolveInsertTarget(views, undefined, async () => {}, () => views.keys().next().value, events)
     await vi.advanceTimersByTimeAsync(100)
     views.set('sidebar', state)
     const done = vi.fn()
@@ -153,6 +155,7 @@ describe('resolveInsertTarget', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(done).not.toHaveBeenCalled()
     state.composer = { root: '/repo', targetId: 'id' }
+    events.emit()
     await vi.advanceTimersByTimeAsync(50)
     expect(await result).toBe('sidebar')
   })
@@ -160,14 +163,14 @@ describe('resolveInsertTarget', () => {
   it('stops waiting immediately if the target view fails to render', async () => {
     vi.useFakeTimers()
     const views = new Map([['sidebar', { visible: () => true, composer: undefined, failed: true }]])
-    const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar')
+    const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar', events)
     expect(await result).toBeUndefined()
   })
 
   it('stops waiting if no composer mounts before timeout', async () => {
     vi.useFakeTimers()
     const views = new Map([['sidebar', { visible: () => true, composer: undefined }]])
-    const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar')
+    const result = resolveInsertTarget(views, undefined, async () => {}, () => 'sidebar', events)
     await vi.advanceTimersByTimeAsync(10000)
     expect(await result).toBeUndefined()
   })

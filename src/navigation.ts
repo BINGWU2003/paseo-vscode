@@ -1,7 +1,8 @@
 import type { ViewColumn } from 'vscode'
-import type { FileOpenMode, OpenFile } from '../webview/vscode/protocol'
+import type { FileOpenMode, OpenFile } from '../shared/protocol'
 import type { createEditorAccess } from './editor'
 import { env, Range, Selection, Uri, window } from 'vscode'
+import { t } from '../shared/i18n'
 
 export type EditorAccess = ReturnType<typeof createEditorAccess>
 
@@ -52,7 +53,7 @@ export async function openFile(
   catch (error) {
     if (current()) {
       const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-      void window.showWarningMessage(`Paseo: ${missing ? 'File not found' : 'Could not open file'}: ${path}`)
+      void window.showWarningMessage(`Paseo: ${missing ? t('File not found', '文件不存在') : t('Could not open file', '无法打开文件')}: ${path}`)
     }
     return { opened: false, cancelled: false }
   }

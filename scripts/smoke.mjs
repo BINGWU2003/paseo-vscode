@@ -70,7 +70,8 @@ try {
   child = spawn(exe, [
     `--user-data-dir=${join(temp, 'profile')}`,
     `--extensions-dir=${join(temp, 'extensions')}`,
-    `--extensionDevelopmentPath=${process.cwd()}`,
+    `--extensionDevelopmentPath=${process.env.PASEO_TEST_EXTENSION_PATH || process.cwd()}`,
+    '--locale=en',
     '--disable-extensions',
     '--disable-workspace-trust',
     '--disable-updates',
@@ -119,7 +120,17 @@ try {
   }
   await waitForStatus('offline')
   cli('start', '--timeout', '120')
+  const pairing = await waitForStatus('unpaired')
+  const issued = JSON.parse(execFileSync('paseo', ['access', 'invite', '--add-device', 'owner', '--home', 'daemon', '--json'], { cwd: temp, shell: process.platform === 'win32', windowsHide: true, encoding: 'utf8' }))
+  const token = issued.token ?? issued.data?.token
+  if (!token)
+    throw new Error('Missing test invitation')
+  await pairing.locator('#invite').evaluate((field, value) => {
+    field.value = value
+  }, token)
+  await pairing.locator('#pair').click()
   await waitForStatus('online')
+  console.log('Paired using a single-use invitation.')
   console.log('Paseo detected the late daemon start without a manual reload.')
   await page.locator('.sidebar .codicon-open-preview').first().click({ timeout: 12000 })
   const connected = new Set()
@@ -130,7 +141,7 @@ try {
       const route = new URL(frame.url()).pathname
       const content = await frame.locator('#root').textContent({ timeout: 3000 }).catch(() => '') ?? ''
       if (i % 10 === 0)
-        console.log('Paseo route', route, content.slice(0, 150))
+        console.log('Paseo view initializing', content.length)
       if (route.startsWith(`/h/${encodeURIComponent(serverId)}/workspace/`) && content.trim())
         connected.add(frame)
     }
@@ -182,7 +193,7 @@ try {
   console.log('The native picker opened the new project in Paseo.')
   await draft.getByTestId('workspace-create-submit').waitFor({ timeout: 15000 })
   async function waitForComposerFocus() {
-    await draft.waitForFunction(() => document.hasFocus() && document.activeElement?.matches('[data-composer-input]'), undefined, { timeout: 5000 })
+    await draft.waitForFunction(() => document.hasFocus() && document.activeElement?.matches('[data-prompt-editor]'), undefined, { timeout: 5000 })
   }
   async function referenceFile(path, text) {
     // A newly mounted chat may grab focus while Quick Open is opening.
@@ -278,6 +289,45 @@ try {
   if (workspaces.includes('extra-project') || workspaces.includes('manual-project'))
     throw new Error('Referencing a file created a workspace before submission')
   console.log('References left the workspace list unchanged.')
+  // Restart the extension host so the second login must read SecretStorage.
+  await page.keyboard.press('ControlOrMeta+Shift+p')
+  await input.fill('>Developer: Reload Window')
+  await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Developer: Reload Window' }).first().click()
+  for (let i = 0; i < 100 && !draft.isDetached(); i++) await delay(100)
+  if (!draft.isDetached())
+    throw new Error('VS Code kept the previous webview after reload')
+  await page.locator('.monaco-workbench').waitFor()
+  await page.keyboard.press('ControlOrMeta+Shift+p')
+  await input.fill('>Paseo: Open Sidebar')
+  await page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Paseo: Open Sidebar' }).first().click()
+  const restored = await waitForStatus('online')
+  if (await restored.locator('meta[name=paseo-host]').getAttribute('content') === beforeRestart)
+    throw new Error('The test window did not reload')
+  console.log('Restored the paired device after reloading VS Code.')
+  await page.locator('.sidebar .codicon-open-preview').first().click({ timeout: 12000 })
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const online = await Promise.all(page.frames().map(frame => frame.locator('#paseo-connection[data-state="online"]').count().catch(() => 0)))
+    if (online.filter(Boolean).length === 2)
+      break
+    if (attempt === 119)
+      throw new Error('Expected both views to restore their pairing')
+    await delay(250)
+  }
+  const accounts = JSON.parse(execFileSync('paseo', ['access', 'ls', '--home', 'daemon', '--json'], { cwd: temp, shell: process.platform === 'win32', windowsHide: true, encoding: 'utf8' }))
+  const devices = (accounts.accounts ?? accounts.data?.accounts).flatMap(account => account.devices).filter(device => device.label === 'Paseo for VS Code')
+  if (devices.length !== 1)
+    throw new Error('Views did not share one enrollment')
+  execFileSync('paseo', ['access', 'revoke', devices[0].id, '--home', 'daemon'], { cwd: temp, shell: process.platform === 'win32', windowsHide: true, stdio: 'pipe' })
+  await waitForStatus('revoked')
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const found = await Promise.all(page.frames().map(frame => frame.locator('#paseo-connection[data-state="revoked"]').count().catch(() => 0)))
+    if (found.filter(Boolean).length === 2)
+      break
+    if (attempt === 49)
+      throw new Error('Expected revocation in both views')
+    await delay(100)
+  }
+  console.log('Both views shared one device and detected revocation.')
   if (failures.length)
     throw new Error('Paseo failed to load a module or connect to the test daemon')
 }

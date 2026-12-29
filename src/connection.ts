@@ -1,4 +1,4 @@
-import type { ConnectionState, SocketEvent } from '../webview/vscode/protocol'
+import type { ConnectionState, SocketEvent } from '../shared/protocol'
 
 export interface ConnectionInfo {
   state: ConnectionState
@@ -45,27 +45,11 @@ export function createRetry() {
 export function watchSessions(update: (state: ConnectionState, version?: string) => void) {
   const online = new Set<string>()
   let closed: ReturnType<typeof setTimeout> | undefined
-  let rejected = false
-  function reject(state: ConnectionState) {
-    if (online.size || rejected)
-      return
-    rejected = true
-    clearTimeout(closed)
-    update(state)
-  }
   return {
     receive(event: SocketEvent) {
       if (event.type === 'close') {
         online.delete(event.id)
-        if (event.code === 4003) {
-          if (event.reason === 'Password required')
-            reject('password')
-          else if (event.reason === 'Incorrect password')
-            reject('incorrect')
-          else
-            reject('incompatible')
-        }
-        if (!online.size && !rejected && !closed && event.code !== 1008) {
+        if (!online.size && !closed && event.code !== 1008) {
           closed = setTimeout(() => {
             closed = undefined
             update('reconnecting')
@@ -81,14 +65,10 @@ export function watchSessions(update: (state: ConnectionState, version?: string)
       catch {
         return
       }
-      if (frame?.type === 'hello.rejected') {
-        reject(frame.reason === 'incorrect_password' ? 'incorrect' : frame.reason === 'password_required' ? 'password' : 'incompatible')
-      }
-      else if (frame?.type === 'session' && frame.message?.type === 'status' && frame.message.payload?.status === 'server_info') {
+      if (frame?.type === 'session' && frame.message?.type === 'status' && frame.message.payload?.status === 'server_info') {
         clearTimeout(closed)
         closed = undefined
         online.add(event.id)
-        rejected = false
         const version = frame.message.payload.version
         update('online', typeof version === 'string' && /^\d+\.\d+\.\d+[\w.+-]{0,48}$/.test(version) ? version : undefined)
       }

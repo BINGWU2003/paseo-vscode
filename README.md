@@ -24,7 +24,14 @@ npm install -g @getpaseo/cli
 paseo daemon start
 ```
 
-3. **Open and connect** by selecting **Paseo** in the Activity Bar (`Paseo: Open Sidebar`) or running `Paseo: Open in Editor` from the Command Palette. If your daemon requires a password, run `Paseo: Set Daemon Password` to save it in VS Code SecretStorage for the current endpoint.
+3. **Pair your device.** Open **Paseo** from the Activity Bar. Paste a single-use invite token or a complete invitation link. In Paseo settings, select your host, then **Devices → Connect another device**. Alternatively, run these commands in the workspace terminal. Replace `ACCOUNT_ID` with your own account ID from the first command.
+
+```sh
+paseo access ls
+paseo access invite --add-device ACCOUNT_ID --expires 10m
+```
+
+**Upgrading from a previous version** also requires pairing. The extension requires a device key even on an open daemon. It leaves old passwords untouched and unused. Keep invitations private. The extension only connects over workspace loopback and never enables relay or switches to an external address from a link. Upgrade the daemon if it cannot report device credentials.
 
 ## Working with projects and code
 
@@ -45,8 +52,10 @@ paseo daemon start
 | `Paseo: Reconnect` | Sidebar title bar | Reload active Paseo views and reconnect to the daemon |
 | `Paseo: Show Diagnostics` | Command Palette / sidebar menu | Inspect versions, host platform and connection status for each view, with an option to copy the report |
 | `Reference in Paseo` | `Ctrl+L` / Editor & Explorer context menu (**Reference in Paseo**) | Attach the active file, selection, or Explorer files to the active Paseo chat input |
-| `Paseo: Set Daemon Password` | Command Palette | Save the daemon password for the current endpoint in VS Code SecretStorage and reconnect |
-| `Paseo: Forget Daemon Password` | Command Palette | Remove the saved daemon password for the current endpoint from VS Code SecretStorage and reconnect |
+| `Paseo: Pair Device` | Command Palette | Pair or replace the device identity for this host |
+| `Paseo: Forget Pairing` | Command Palette | Remove the local key and disconnect both views. Remove the device in Paseo to revoke it on the daemon |
+| `Paseo: Connection Status` | Command Palette | Inspect versions, device authentication and connectivity |
+| `Paseo: Copy Diagnostics` | Command Palette | Copy a report without invitations or keys |
 
 ## Settings
 
@@ -66,10 +75,10 @@ When resolving the daemon address, the extension uses the first available value 
 ## Connection, security, and notes
 
 - **Loopback-only TCP** — Only TCP loopback addresses on the workspace host (`127.0.0.1`, `localhost`, `[::1]`) are supported. Wildcard listeners (`0.0.0.0`, `[::]`) map to loopback. Remote hosts, Relay, Unix sockets, and Windows named pipes are not supported.
-- **First connection** — If the daemon is offline, run `paseo daemon start` in the workspace terminal. The extension checks the address again after 2, 4, 8, 16 and 30 seconds, then every 30 seconds. Select **Retry now** to skip the wait. If prompted, use **Set password** to enter the daemon password in VS Code.
-- **Reconnecting** — When the daemon comes back at the same address, Paseo reconnects in place. **Retry now** requests an immediate reconnect. Changing the endpoint or password or running `Paseo: Reconnect` reloads the affected views.
-- **Diagnostics** — `Paseo: Show Diagnostics` lists the loopback endpoint and state of each view. The report excludes passwords, hostnames and project paths. Only **Copy** writes it to the clipboard.
-- **Host-side password handling** — Daemon passwords are stored per endpoint in VS Code SecretStorage and injected by the extension host during the WebSocket `hello` handshake. Passwords are never sent to the webview.
+- **First connection** — If the daemon is offline, run `paseo daemon start` in the workspace terminal. The extension checks the address again after 2, 4, 8, 16 and 30 seconds, then every 30 seconds. Select **Retry now** to skip the wait.
+- **Reconnecting** — When the daemon comes back at the same address, Paseo reconnects in place. **Retry now** requests an immediate reconnect. Changing the endpoint or running `Paseo: Reconnect` reloads the affected views.
+- **Diagnostics** — `Paseo: Show Diagnostics` lists the loopback endpoint and state of each view. The report excludes passwords, hostnames and project paths. You can also copy it from the status bar.
+- **Device keys** — Both views share a per-daemon identity in VS Code SecretStorage. Obtain another invite after revocation. Pairing leaves the daemon’s access policy unchanged.
 - **Workspace file checks** — Paseo checks the real path after resolving symbolic links. It remembers referenced and approved files for the current window session only. In `auto` mode, chat links outside open workspace folders fall back directly to Paseo's built-in preview without prompting. In `vscode` mode, cancelling a confirmation prompt leaves the file closed. If VS Code cannot open the file, Paseo shows a warning and chat links fall back to the built-in preview.
 
 ## More information

@@ -23,7 +23,7 @@ it('shows connection status only for the current channel and forwards recovery a
   const send = stubWebview()
   const panel = Object.assign(new EventTarget(), { dataset: { state: 'connecting' } })
   vi.stubGlobal('document', Object.assign(document, { getElementById: () => panel }))
-  await import('../webview/vscode/bootstrap')
+  await import('../web/vscode/bootstrap')
   const update = (state: string, channel = 'test') => window.dispatchEvent(new MessageEvent('message', {
     data: { type: 'connectionState', state, channel },
   }))
@@ -31,17 +31,17 @@ it('shows connection status only for the current channel and forwards recovery a
   expect(panel.dataset.state).toBe('connecting')
   update('online')
   expect(panel.dataset.state).toBe('online')
-  update('incorrect')
-  expect(panel.dataset.state).toBe('incorrect')
-  Object.assign(panel, { closest: () => ({ dataset: { action: 'password' } }) })
+  update('revoked')
+  expect(panel.dataset.state).toBe('revoked')
+  Object.assign(panel, { closest: () => ({ dataset: { action: 'retry' } }) })
   panel.dispatchEvent(new Event('click'))
-  expect(send).toHaveBeenLastCalledWith({ type: 'connectionAction', action: 'password', channel: 'test' })
+  expect(send).toHaveBeenLastCalledWith({ type: 'connectionAction', action: 'retry', channel: 'test' })
 })
 
 it('reports only unknown directories and handles manual selection and stale project requests', async () => {
   const send = stubWebview(['D:/Repo/', 'D:/checkout', 'D:/tree', 'D:/new'], true)
   vi.stubGlobal('window', new EventTarget())
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const project = { projectId: 'id', projectRootPath: 'd:\\repo', projectDisplayName: 'repo' }
   const session = {
     projects: new Map([['id', project]]),
@@ -74,8 +74,8 @@ it('reports only unknown directories and handles manual selection and stale proj
 it('rechecks changed folders without navigating and uses the new root for attachments', async () => {
   const send = stubWebview(['/old'])
   vi.stubGlobal('window', new EventTarget())
-  const { listenForProjects } = await import('../webview/vscode/projects')
-  const { openWorkspaceFile } = await import('../webview/vscode/editor')
+  const { listenForProjects } = await import('../web/vscode/projects')
+  const { openWorkspaceFile } = await import('../web/vscode/editor')
   const showProject = vi.fn()
   const open = vi.fn(async () => ({ ok: true as const, project: { projectId: 'p', projectRootPath: '/new', projectDisplayName: 'new' } }))
   const stop = listenForProjects({
@@ -105,7 +105,7 @@ it('rechecks changed folders without navigating and uses the new root for attach
 it('does not let an earlier automatic add take over the view after folders change', async () => {
   const send = stubWebview(['/repo'])
   vi.stubGlobal('window', new EventTarget())
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const post = (data: object) => window.dispatchEvent(new MessageEvent('message', {
     data: { channel: 'test', serverId: 'local', ...data },
   }))
@@ -129,7 +129,7 @@ it('does not let an earlier automatic add take over the view after folders chang
 it('reports the daemon result for each automatic add, including a retry', async () => {
   const send = stubWebview(['/repo'])
   vi.stubGlobal('window', new EventTarget())
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const project = { projectId: 'p', projectRootPath: '/repo', projectDisplayName: 'repo' }
   let offline = true
   const stop = listenForProjects({
@@ -157,7 +157,7 @@ it('reports the daemon result for each automatic add, including a retry', async 
 
 it('acknowledges a successful project switch before navigation unmounts the listener', async () => {
   const send = stubWebview(['/repo'])
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const stop = listenForProjects({
     serverId: 'local',
     session: () => ({ workspaces: new Map(), projects: new Map() }),
@@ -174,7 +174,7 @@ it('acknowledges a successful project switch before navigation unmounts the list
 
 it('keeps processing project requests after a navigation error without replying twice', async () => {
   const send = stubWebview()
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const stop = listenForProjects({
     serverId: 'local',
     session: () => ({ workspaces: new Map(), projects: new Map() }),
@@ -197,7 +197,7 @@ it('keeps processing project requests after a navigation error without replying 
 
 it('waits for a native choice between equally deep checkouts and respects cancellation', async () => {
   const send = stubWebview(['/repo/src'])
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const session = {
     projects: new Map(),
     workspaces: new Map(['one', 'two'].map(id => [id, { id, name: id, workspaceDirectory: '/repo' }])),
@@ -223,7 +223,7 @@ it('waits for a native choice between equally deep checkouts and respects cancel
 
 it('resolves startup destinations for subfolders, prefers checkouts over projects, and handles empty sessions', async () => {
   const send = stubWebview(['/repo/apps/admin'])
-  const { startupDestination } = await import('../webview/vscode/projects')
+  const { startupDestination } = await import('../web/vscode/projects')
   expect(await startupDestination(undefined)).toBeUndefined()
 
   const project = { projectId: 'p1', projectRootPath: '/repo', projectDisplayName: 'repo' }
@@ -253,7 +253,7 @@ it('resolves startup destinations for subfolders, prefers checkouts over project
 
 it('routes references and sync to the closest checkout or project without registering subfolders', async () => {
   const send = stubWebview(['/repo/apps/a', '/repo/topic/src', '/repo-new'])
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const project = { projectId: 'apps', projectRootPath: '/repo/apps', projectDisplayName: 'apps' }
   const session = {
     projects: new Map([['apps', project]]),
@@ -282,7 +282,7 @@ it('routes references and sync to the closest checkout or project without regist
 it('opens the file project for a reference without creating a workspace', async () => {
   const send = stubWebview(['/repo'], true)
   vi.stubGlobal('window', new EventTarget())
-  const { listenForProjects } = await import('../webview/vscode/projects')
+  const { listenForProjects } = await import('../web/vscode/projects')
   const project = { projectId: 'p', projectRootPath: 'D:/Fresh', projectDisplayName: 'Fresh' }
   const open = vi.fn(async () => ({ ok: true as const, project }))
   const showWorkspace = vi.fn()
@@ -308,7 +308,7 @@ it('opens the file project for a reference without creating a workspace', async 
 
 it('asks the host to open web links without launching other protocols', async () => {
   const postMessage = stubWebview()
-  const { openExternal } = await import('../webview/vscode/bootstrap')
+  const { openExternal } = await import('../web/vscode/bootstrap')
   const url = 'https://github.com/getpaseo/paseo'
   openExternal(url)
   openExternal('command:workbench.action.closeWindow')
@@ -318,7 +318,7 @@ it('asks the host to open web links without launching other protocols', async ()
 
 it('stops only anchor clicks already handled by Paseo from reaching the VS Code window', async () => {
   stubWebview()
-  await import('../webview/vscode/bootstrap')
+  await import('../web/vscode/bootstrap')
   class Target {
     constructor(readonly inLink: boolean) {}
     closest(selector: string) {
@@ -342,8 +342,8 @@ it('stops only anchor clicks already handled by Paseo from reaching the VS Code 
 
 it('rejects stale or malformed host messages before a draft or socket changes', async () => {
   const send = stubWebview()
-  const { registerComposerInsert } = await import('../webview/vscode/insert')
-  const { createAppWebSocketFactory } = await import('../webview/runtime/websocket-factory.vscode')
+  const { registerComposerInsert } = await import('../web/vscode/insert')
+  const { createAppWebSocketFactory } = await import('../web/runtime/websocket-factory.vscode')
   const insert = vi.fn(async () => true)
   const stop = registerComposerInsert('/repo', insert)
   const { targetId } = send.mock.lastCall![0]
@@ -366,7 +366,7 @@ it('routes socket events by ID and serializes just the selected bytes of a binar
   const load = vi.fn()
   vi.stubGlobal('__loadBundleAsync', load)
   vi.stubGlobal('window', host)
-  const { createAppWebSocketFactory } = await import('../webview/runtime/websocket-factory.vscode')
+  const { createAppWebSocketFactory } = await import('../web/runtime/websocket-factory.vscode')
   await Reflect.get(globalThis, '__loadBundleAsync')('/_expo/language.js')
   expect(load).toHaveBeenCalledWith('https://resource/web/_expo/language.js')
   const create = createAppWebSocketFactory()
@@ -398,7 +398,7 @@ it('resolves workspace paths and bridges composer file and selection attachments
   const postMessage = stubWebview()
   const host = new EventTarget()
   vi.stubGlobal('window', host)
-  const { registerComposerInsert, resolveWorkspacePath, toAttachments } = await import('../webview/vscode/insert')
+  const { registerComposerInsert, resolveWorkspacePath, toAttachments } = await import('../web/vscode/insert')
 
   expect(resolveWorkspacePath({ fsPath: 'D:\\Code\\app\\src\\index.ts', relativePath: 'src/index.ts' }, 'd:/code/app/', true)).toBe('src/index.ts')
   expect(resolveWorkspacePath({ fsPath: '/Code/app/src/index.ts', relativePath: 'fallback.ts' }, '/code/app', false)).toBe('/Code/app/src/index.ts')
@@ -451,16 +451,16 @@ it('resolves workspace paths and bridges composer file and selection attachments
 it('ignores stale editor replies and releases outstanding file requests when the page closes', async () => {
   vi.useFakeTimers()
   const send = stubWebview()
-  const { openEditor } = await import('../webview/vscode/editor')
+  const { openEditor } = await import('../web/vscode/editor')
   const fallback = vi.fn()
   openEditor('/repo', { path: 'a.ts' }, fallback)
   const { id } = send.mock.lastCall![0]
   window.dispatchEvent(new MessageEvent('message', { data: { channel: 'old', type: 'editorPending', id } }))
-  await vi.advanceTimersByTimeAsync(5001)
+  await vi.advanceTimersByTimeAsync(10001)
   expect(fallback).toHaveBeenCalledOnce()
   openEditor('/repo', { path: 'b.ts' }, fallback)
   window.dispatchEvent(new Event('pagehide'))
-  await vi.advanceTimersByTimeAsync(5001)
+  await vi.advanceTimersByTimeAsync(10001)
   expect(fallback).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -469,7 +469,7 @@ it('waits for file confirmation and skips preview on cancellation but falls back
   vi.useFakeTimers()
   const postMessage = stubWebview()
   vi.stubGlobal('window', new EventTarget())
-  const { openEditor } = await import('../webview/vscode/editor')
+  const { openEditor } = await import('../web/vscode/editor')
   const preview = vi.fn()
   openEditor(null, { path: '/other/app.ts' }, preview)
   const { id } = postMessage.mock.lastCall![0]
@@ -488,7 +488,7 @@ it('waits for file confirmation and skips preview on cancellation but falls back
 
 it('applies fileOpenMode updates in place for chat links while keeping attachments in VS Code', async () => {
   const send = stubWebview(['/repo'], false, 'preview')
-  const { openEditor, openWorkspaceFile } = await import('../webview/vscode/editor')
+  const { openEditor, openWorkspaceFile } = await import('../web/vscode/editor')
   const preview = vi.fn()
   openEditor('/repo', { path: 'a.ts' }, preview)
   expect(preview).toHaveBeenCalledOnce()
@@ -516,8 +516,8 @@ it('applies fileOpenMode updates in place for chat links while keeping attachmen
 
 it('round trips draft selection IDs without assigning them to sent attachments', async () => {
   const send = stubWebview()
-  const { toAttachments } = await import('../webview/vscode/insert')
-  const { openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../webview/vscode/editor')
+  const { toAttachments } = await import('../web/vscode/insert')
+  const { openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../web/vscode/editor')
   const [attachment] = toAttachments([{ fsPath: '/repo/a.ts', relativePath: 'a.ts', startLine: 3, endLine: 3, referenceId: 'ref' }], '/repo')
   expect(attachment.selection).toEqual({ kind: 'line_range', startLine: 3, endLine: 3, referenceId: 'ref' })
   openWorkspaceFile({ path: attachment.path, lineStart: 3, lineEnd: 3, referenceId: 'ref' })
@@ -531,8 +531,8 @@ it('formats line ranges, parses sent subtitles, and opens workspace file chips w
   const postMessage = stubWebview()
   const host = new EventTarget()
   vi.stubGlobal('window', host)
-  const { formatLineRange, openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../webview/vscode/editor')
-  const { registerComposerInsert } = await import('../webview/vscode/insert')
+  const { formatLineRange, openWorkspaceFile, parseWorkspaceFileSubtitle } = await import('../web/vscode/editor')
+  const { registerComposerInsert } = await import('../web/vscode/insert')
 
   expect(formatLineRange(18, 27)).toBe('L18-27')
   expect(formatLineRange(18, 18)).toBe('L18')

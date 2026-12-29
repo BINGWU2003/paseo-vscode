@@ -1,19 +1,23 @@
 import type { WebviewPanel, WebviewView } from 'vscode'
-import type { ConnectionAction, HostMessage } from '../webview/vscode/protocol'
+import type { ConnectionAction, ConnectionState, HostMessage } from '../shared/protocol'
 import type { ConnectionInfo } from './connection'
+import type { ConnectionManager } from './connectionManager'
+import type { Device } from './credentials'
 import type { InsertView } from './insert'
 import type { HostServices } from './router'
 import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import { Uri, workspace } from 'vscode'
-import { isViewMessage } from '../webview/vscode/protocol'
-import { createRetry, probeDaemon, watchSessions } from './connection'
-import { connectionPanel, connectPage } from './connectPage'
-import { createBridge } from './daemon'
+import { isViewMessage } from '../shared/protocol'
+import { createRetry, watchSessions } from './connection'
+import { canPair, connectionPanel, connectPage } from './connectPage'
 import { renderHtml } from './html'
+import { PairError } from './pairing'
 import { createRouter } from './router'
+import { createBridge } from './transport'
 
 export interface ViewEntry extends InsertView {
+  display: (state: ConnectionState, endpoint?: string) => void
   readonly connection: ConnectionInfo
   render: () => Promise<void>
   dispose: () => void
@@ -25,14 +29,16 @@ export interface ViewEntry extends InsertView {
 interface ViewOptions extends HostServices {
   root: Uri
   endpoint: () => Promise<string>
-  password: (address: string) => PromiseLike<string | undefined>
+  manager: ConnectionManager
+  events: InsertView['events']
+  changed: () => void
   onVisible: () => void
   onDispose: () => void
 }
 
 export function createView(owner: WebviewPanel | WebviewView, options: ViewOptions): ViewEntry {
   const view = owner.webview
-  const { root } = options
+  const { root, manager } = options
   view.options = { enableScripts: true, localResourceRoots: [root] }
   let generation = 0
   let disposed = false
@@ -45,18 +51,44 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
   let sessions: ReturnType<typeof watchSessions> | undefined
   let loading: ReturnType<typeof setTimeout> | undefined
 
-  const visibility = 'onDidChangeVisibility' in owner
-    ? owner.onDidChangeVisibility(() => {
-        if (owner.visible)
-          options.onVisible()
-      })
-    : owner.onDidChangeViewState(({ webviewPanel }) => {
-        if (webviewPanel.active)
-          options.onVisible()
-      })
+  const visibility
+    = 'onDidChangeVisibility' in owner
+      ? owner.onDidChangeVisibility(() => {
+          if (owner.visible)
+            options.onVisible()
+          options.changed()
+        })
+      : owner.onDidChangeViewState(({ webviewPanel }) => {
+          if (webviewPanel.active)
+            options.onVisible()
+          options.changed()
+        })
   const listener = view.onDidReceiveMessage((message: unknown) => {
-    if (router)
-      return router.receive(message)
+    if (router) {
+      const received = router.receive(message)
+      if (isViewMessage(message, channel)) {
+        if (message.type === 'projectsReady')
+          clearTimeout(loading)
+        if (['composerReady', 'projectsReady', 'projectsOffline'].includes(message.type))
+          options.changed()
+      }
+      return received
+    }
+    if (
+      message
+      && typeof message === 'object'
+      && 'type' in message
+      && message.type === 'pair'
+      && 'channel' in message
+      && message.channel === channel
+      && 'invite' in message
+      && typeof message.invite === 'string'
+      && message.invite.length <= 8192
+      && info.endpoint
+      && canPair(info.state)
+    ) {
+      return manager.pair(info.endpoint, message.invite)
+    }
     if (isViewMessage(message, channel) && message.type === 'connectionAction')
       return action(message.action)
   })
@@ -78,10 +110,12 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
   function action(name: ConnectionAction) {
     if (disposed || info.state === 'online')
       return
-    if (name === 'password' && info.state !== 'incorrect' && info.state !== 'password')
-      return
-    if (name === 'retry')
+    if (name === 'retrySave' && info.endpoint && manager.pendingSave)
+      return manager.pair(info.endpoint)
+    if (name === 'retry' && !manager.busy) {
+      manager.retry()
       return render()
+    }
     return options.action(name)
   }
 
@@ -90,11 +124,17 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
     return start(true)
   }
 
-  function loadFailed() {
+  function display(state: ConnectionState, endpoint?: string) {
+    if (disposed)
+      return
     cleanup()
-    info = { ...info, state: 'error' }
+    info = { state, endpoint }
     channel = randomUUID()
-    view.html = connectPage(info, channel)
+    view.html = connectPage(info, channel, manager.pendingSave)
+    options.changed()
+  }
+  function loadFailed() {
+    display('error', info.endpoint)
   }
 
   async function start(initial: boolean) {
@@ -106,8 +146,10 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
       channel = randomUUID()
       info = { state: 'connecting' }
       view.html = connectPage(info, channel)
+      options.changed()
     }
     let address: string
+    let device: Device
     try {
       address = await options.endpoint()
     }
@@ -116,15 +158,18 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
         info = { state: 'invalid' }
         channel = randomUUID()
         view.html = connectPage(info, channel)
+        options.changed()
       }
       return
     }
     if (current !== generation)
       return
     try {
-      await probeDaemon(address, controller.signal)
+      device = await manager.connect(address, controller.signal)
     }
-    catch {
+    catch (error) {
+      if (current === generation && error instanceof PairError && error.state !== 'offline')
+        return display(error.state, address)
       if (current === generation) {
         const retrySeconds = retry.schedule(() => void start(false))
         const samePage = info.state === 'offline' && info.endpoint === address
@@ -133,6 +178,7 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
           return
         channel = randomUUID()
         view.html = connectPage(info, channel)
+        options.changed()
       }
       return
     }
@@ -140,10 +186,7 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
       return
     info = { state: 'connecting', endpoint: address }
     try {
-      const [bytes, password] = await Promise.all([
-        workspace.fs.readFile(Uri.joinPath(root, 'index.html')),
-        options.password(address),
-      ])
+      const bytes = await workspace.fs.readFile(Uri.joinPath(root, 'index.html'))
       if (current !== generation)
         return
       channel = randomUUID()
@@ -173,6 +216,7 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
           established = true
         retry.reset()
         info = { ...info, state, version: state === 'online' ? version : info.version }
+        options.changed()
         void post({ type: 'connectionState', state })
         if (state === 'reconnecting')
           retry.schedule(recheck)
@@ -186,27 +230,34 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
           return render()
         retry.schedule(recheck)
       }
-      const connection = createBridge(address, password, (event) => {
-        if (current !== generation)
-          return
-        monitor.receive(event)
-        void post(event)
-      })
-      bridge = connection
-      router = createRouter({
-        ...options,
-        action(name) {
-          if (name === 'retry' && established && info.state === 'reconnecting')
-            return post({ type: 'retryConnection' })
-          return action(name)
+      const connection = createBridge(
+        address,
+        device,
+        (event) => {
+          if (current !== generation)
+            return
+          monitor.receive(event)
+          void post(event)
         },
-      }, channel, post, (command) => {
-        if (command.type === 'connect' && ['password', 'incorrect', 'incompatible'].includes(info.state)) {
-          void post({ type: 'close', id: command.id, code: 4003, reason: 'Check daemon credentials or version.' })
-          return
-        }
-        connection.receive(command)
-      })
+        (state) => {
+          if (current === generation)
+            manager.reject(state)
+        },
+      )
+      bridge = connection
+      router = createRouter(
+        {
+          ...options,
+          action(name) {
+            if (name === 'retry' && established && info.state === 'reconnecting')
+              return post({ type: 'retryConnection' })
+            return action(name)
+          },
+        },
+        channel,
+        post,
+        connection.receive,
+      )
       loading = setTimeout(loadFailed, 45000)
       view.html = html.replace(/<body[^>]*>/i, tag => tag + connectionPanel(info))
     }
@@ -229,15 +280,28 @@ export function createView(owner: WebviewPanel | WebviewView, options: ViewOptio
   }
 
   return {
+    events: options.events,
+    get epoch() {
+      return generation
+    },
+    display,
     render,
     dispose,
     visible: () => !disposed && owner.visible,
-    get connection() { return info },
-    get failed() { return info.state !== 'connecting' && info.state !== 'online' },
+    get connection() {
+      return info
+    },
+    get failed() {
+      return info.state !== 'connecting' && info.state !== 'online'
+    },
     checkProjects: () => router?.checkProjects(),
     syncSettings: () => router?.syncSettings(),
-    get projects() { return router?.projects },
-    get composer() { return router?.composer },
+    get projects() {
+      return router?.projects
+    },
+    get composer() {
+      return router?.composer
+    },
     insert: (items, targetId) => router?.insert(items, targetId) ?? Promise.resolve(false),
   }
 }

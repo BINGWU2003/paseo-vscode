@@ -34,7 +34,16 @@
   "files": [
     "CHANGELOG.md",
     "LICENSE.md",
-    "dist/**",
+    "README.md",
+    "README.zh-CN.md",
+    "dist/LICENSE.curves",
+    "dist/LICENSE.hashes",
+    "dist/LICENSE.paseo",
+    "dist/LICENSE.ws",
+    "dist/index.cjs",
+    "dist/web/**",
+    "package.nls.json",
+    "package.nls.zh-cn.json",
     "res/icon-dark.svg",
     "res/icon-light.svg",
     "res/icon.png",
@@ -76,45 +85,55 @@
       {
         "command": "paseo.addProject",
         "category": "Paseo",
-        "title": "Add Project",
+        "title": "%addProject%",
         "icon": "$(new-folder)"
       },
       {
         "command": "paseo.open",
         "category": "Paseo",
-        "title": "Open Sidebar"
+        "title": "%open%"
       },
       {
         "command": "paseo.editor",
         "category": "Paseo",
-        "title": "Open in Editor",
+        "title": "%editor%",
         "icon": "$(open-preview)"
       },
       {
         "command": "paseo.insert",
-        "title": "Reference in Paseo",
+        "title": "%insert%",
         "icon": "$(mention)"
       },
       {
         "command": "paseo.refresh",
         "category": "Paseo",
-        "title": "Reconnect",
+        "title": "%refresh%",
         "icon": "$(refresh)"
       },
       {
         "command": "paseo.diagnostics",
         "category": "Paseo",
-        "title": "Show Diagnostics"
+        "title": "%diagnostics%"
       },
       {
-        "command": "paseo.setPassword",
-        "category": "Paseo",
-        "title": "Set Daemon Password"
+        "command": "paseo.status",
+        "title": "%status%",
+        "category": "Paseo"
       },
       {
-        "command": "paseo.clearPassword",
-        "category": "Paseo",
-        "title": "Forget Daemon Password"
+        "command": "paseo.pair",
+        "title": "%pair%",
+        "category": "Paseo"
+      },
+      {
+        "command": "paseo.forgetPairing",
+        "title": "%forgetPairing%",
+        "category": "Paseo"
+      },
+      {
+        "command": "paseo.copyDiagnostics",
+        "title": "%copyDiagnostics%",
+        "category": "Paseo"
       }
     ],
     "keybindings": [
@@ -166,22 +185,30 @@
       "properties": {
         "paseo.autoOpenWorkspace": {
           "type": "string",
-          "enum": ["prompt", "always", "never"],
+          "enum": [
+            "prompt",
+            "always",
+            "never"
+          ],
           "default": "prompt",
           "scope": "machine",
-          "description": "Add unmatched VS Code workspace folders to Paseo on the workspace host: prompt asks first, always adds automatically, and never requires manual addition."
+          "description": "%autoOpenWorkspace%"
         },
         "paseo.endpoint": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Loopback TCP address of the Paseo daemon on the workspace host (e.g. 127.0.0.1:6767). Leave empty to read PASEO_VSCODE_ENDPOINT, Paseo's config.json, or default to 127.0.0.1:6767."
+          "description": "%endpoint%"
         },
         "paseo.fileOpenMode": {
           "type": "string",
-          "enum": ["vscode", "auto", "preview"],
+          "enum": [
+            "vscode",
+            "auto",
+            "preview"
+          ],
           "default": "vscode",
-          "description": "Control how chat file links open: vscode opens workspace and approved local files in VS Code, auto opens workspace files in VS Code and other files in Paseo preview, and preview always uses Paseo's built-in file preview. Code reference attachments always jump back to VS Code."
+          "description": "%fileOpenMode%"
         }
       }
     }
@@ -193,26 +220,36 @@
     "build:host": "tsdown",
     "build": "pnpm build:host && pnpm build:web",
     "dev": "tsdown --watch --sourcemap",
-    "test": "vitest run --dir test",
+    "test": "vitest run",
     "test:integration": "node scripts/smoke.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "pnpm typecheck:host && pnpm typecheck:web",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "vscode:prepublish": "pnpm build",
     "changeset": "changeset",
     "version:packages": "changeset version",
-    "ext:package": "vsce package --no-dependencies --githubBranch main",
-    "ext:publish": "vsce publish --packagePath"
+    "ext:package": "node scripts/package.mjs",
+    "ext:publish": "vsce publish --packagePath",
+    "setup:upstream": "git submodule update --init upstream/paseo && node scripts/build-web.mjs --prepare-only",
+    "update:upstream": "node scripts/upstream.mjs update",
+    "build:extension": "pnpm build:host",
+    "typecheck:host": "tsc --noEmit",
+    "typecheck:web": "node scripts/build-web.mjs --check",
+    "check:vsix": "node scripts/check-vsix.mjs",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test",
+    "test:daemon": "node scripts/test-daemon.mjs"
   },
   "devDependencies": {
     "@antfu/eslint-config": "^6.7.3",
     "@changesets/changelog-github": "^2.0.1",
     "@changesets/cli": "^3.2.0",
+    "@noble/curves": "2.4.0",
     "@types/node": "^25.0.3",
     "@types/vscode": "^1.97.0",
     "@types/ws": "^8.18.1",
     "@vscode/vsce": "4.1.1",
     "eslint": "^9.39.2",
+    "fflate": "0.8.2",
     "ovsx": "1.5.0",
     "playwright-core": "1.66.1",
     "tsdown": "^0.19.0-beta.3",

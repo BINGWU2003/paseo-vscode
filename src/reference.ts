@@ -1,9 +1,10 @@
 import type { Selection, TextDocument, TextEditor } from 'vscode'
-import type { OpenFile, ReferenceItem } from '../webview/vscode/protocol'
+import type { OpenFile, ReferenceItem } from '../shared/protocol'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
+import { t } from '../shared/i18n'
 
-export type { ReferenceItem } from '../webview/vscode/protocol'
+export type { ReferenceItem } from '../shared/protocol'
 
 function digest(text: string) {
   return createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex')
@@ -83,7 +84,7 @@ export function buildFileUriReferences(
     })
   }
   if (items.length === 0)
-    throw new Error('Select a local file first.')
+    throw new Error(t('Select a local file first.', '请先选择本地文件。'))
   return items
 }
 
@@ -93,7 +94,7 @@ export function buildEditorReferences<S extends EditorSelectionLike>(
 ): ReferenceItem[] {
   const { document, selection } = editor
   if (document.uri.scheme !== 'file')
-    throw new Error('Select a local file first.')
+    throw new Error(t('Select a local file first.', '请先选择本地文件。'))
   const fsPath = document.uri.fsPath
   const relativePath = toRelativePath(fsPath, workspaceRoot)
   if (selection.isEmpty)

@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+
+import { upgrade } from './upgrade.mjs'
 
 export const source = 'upstream/paseo'
 const lock = '.paseo-release.json'
@@ -16,7 +18,8 @@ export function verify() {
 }
 
 async function main() {
-  const [command, flag, version] = process.argv.slice(2)
+  const args = process.argv.slice(2).filter(arg => arg !== '--')
+  const [command, flag, version] = args.filter(arg => arg !== '--check')
   if (!['check', 'update'].includes(command) || (flag && (flag !== '--tag' || !version)))
     throw new Error('Usage: upstream.mjs check|update [--tag vX.Y.Z]')
   verify()
@@ -31,7 +34,7 @@ async function main() {
   if (draft || prerelease || !/^v\d+\.\d+\.\d+$/.test(tag) || (version && tag !== version))
     throw new Error('Expected a stable Paseo release')
   console.log(`Paseo: ${release.tag} -> ${tag}`)
-  if (command === 'check' || tag === release.tag)
+  if (command === 'check' || args.includes('--check') || tag === release.tag)
     return
   if (git('status', '--porcelain'))
     throw new Error('Upstream has local edits')
@@ -39,15 +42,8 @@ async function main() {
   const commit = git('rev-parse', 'FETCH_HEAD^{commit}')
   if (`v${JSON.parse(git('show', `${commit}:package.json`)).version}` !== tag)
     throw new Error('Unexpected package version')
-  git('checkout', '--detach', commit)
-  try {
-    writeFileSync(lock, `${JSON.stringify({ tag, commit }, null, 2)}\n`)
-  }
-  catch (error) {
-    git('checkout', '--detach', release.commit)
-    throw error
-  }
-  console.log('Run pnpm build and pnpm test before committing the submodule and release lock together.')
+  upgrade(git, release, { tag, commit })
+  console.log('Verified Paseo upgrade. Review the submodule, release lock and README changes.')
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))

@@ -27,6 +27,17 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm ext:package
+      - name: Verify device login and the packaged desktop extension
+        run: |
+          version=$(node -p "require('./.paseo-release.json').tag.slice(1)")
+          npm install --prefix "$RUNNER_TEMP/paseo-tests" "@getpaseo/cli@$version" @vscode/test-electron@2
+          export PATH="$RUNNER_TEMP/paseo-tests/node_modules/.bin:$PATH"
+          export VSCODE_TEST_EXE=$(node -e 'require(process.env.RUNNER_TEMP+"/paseo-tests/node_modules/@vscode/test-electron").downloadAndUnzipVSCode().then(console.log)' | tail -1)
+          test -x "$VSCODE_TEST_EXE"
+          unzip -q ./*.vsix 'extension/*' -d "$RUNNER_TEMP/packaged"
+          export PASEO_TEST_EXTENSION_PATH="$RUNNER_TEMP/packaged/extension"
+          pnpm test:daemon
+          xvfb-run -a pnpm test:integration
       - uses: actions/upload-artifact@v7
         with:
           name: paseo-for-vscode
@@ -41,6 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -48,6 +60,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
+      - run: pnpm typecheck:host
       - run: pnpm test
       - run: pnpm build:host

@@ -1,7 +1,7 @@
-import type { HostMessage } from './protocol'
+import type { HostMessage } from '../../shared/protocol'
+import { closestRoots } from '../../shared/paths'
+import { createRequests } from '../../shared/rpc'
 import { folders, onHostMessage, send, windows } from './bootstrap'
-import { closestRoots } from './match'
-import { createRequests } from './requests'
 
 interface Project {
   projectId: string

@@ -1,4 +1,4 @@
-import type { FileOpenMode } from '../webview/vscode/protocol'
+import type { FileOpenMode } from '../shared/protocol'
 
 function escape(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
