@@ -225,6 +225,8 @@ try {
     }
     const editor = page.locator('.monaco-editor .view-lines').filter({ hasText: text })
     await editor.click({ timeout: 10000 })
+    // Quick Open and the workspace picker reuse VS Code's quick input widget.
+    await input.waitFor({ state: 'hidden', timeout: 5000 })
     await page.keyboard.press('Control+l')
     return editor
   }
@@ -247,6 +249,17 @@ try {
   await waitForComposerFocus()
   console.log('Ctrl+L attached a file and a line range and focused the composer before the first message.')
   const currentDraft = draft.url()
+  async function assertDraftPreserved(kind) {
+    const before = new URL(currentDraft)
+    const after = new URL(draft.url())
+    if (after.href !== before.href) {
+      const changed = ['serverId', 'dir', 'name', 'projectId', 'draftId', 'noProject', 'launch']
+        .filter(key => before.searchParams.get(key) !== after.searchParams.get(key))
+      throw new Error(`${kind} changed the draft route (${before.pathname} -> ${after.pathname}, changed fields: ${changed.join(', ') || 'other'})`)
+    }
+    if (await input.isVisible())
+      throw new Error(`${kind} opened a picker after Quick Open closed`)
+  }
   await editor.click()
   await page.keyboard.press('ControlOrMeta+Home')
   const chip = attachment.getByText('ref.ts', { exact: true })
@@ -266,16 +279,14 @@ try {
   const pills = draft.getByTestId('composer-workspace-file-attachment-pill')
   const inWorkspace = pills.filter({ hasText: 'existing.ts' })
   await inWorkspace.waitFor({ timeout: 10000 })
-  if (draft.url() !== currentDraft || await input.isVisible())
-    throw new Error('Referencing a file from another project should preserve the current draft without a picker')
+  await assertDraftPreserved('Cross-project reference')
   await inWorkspace.getByRole('button').last().click()
   await inWorkspace.waitFor({ state: 'hidden' })
   await existing.click()
   const external = await referenceFile(outside, 'const outside')
   const outsidePill = pills.filter({ hasText: 'outside.ts' })
   await outsidePill.waitFor({ timeout: 10000 })
-  if (draft.url() !== currentDraft || await input.isVisible())
-    throw new Error('An external file should go straight into the current draft')
+  await assertDraftPreserved('External reference')
   console.log('Ctrl+L added cross-project and standalone files without switching projects or prompting.')
   await external.click()
   await page.keyboard.press('ControlOrMeta+w')
