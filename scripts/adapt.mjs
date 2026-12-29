@@ -71,20 +71,24 @@ export function adapt(app) {
     ].join('\n')],
   ])
   patch('src/screens/workspace/workspace-screen.tsx', [
-    ['import { useWorkspaceFileActions }', [
-      'import { useIsFocused } from "expo-router/react-navigation";',
+    ['import { WorkspaceActions }', [
+      'import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";',
+      'import { useWorkspace } from "@/stores/session-store-hooks";',
+      'import { getWorkspaceDirectory } from "./workspace-selectors";',
+      'import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";',
       'import { createWorkspaceFileAttachment } from "@/attachments/workspace-file";',
       'import { resolveFocusedChatTarget } from "@/composer/focused-chat-target";',
-      'import { buildDraftStoreKey } from "@/stores/draft-keys";',
+      'import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";',
       'import { useDraftStore } from "@/stores/draft-store";',
-      'import { openEditor } from "@/vscode/editor";',
       'import { registerComposerInsert } from "@/vscode/insert";',
-      'import { useWorkspaceFileActions }',
+      'import { WorkspaceActions }',
     ].join('\n')],
-    ['  const handleCreateDraftTab = useCallback(', [
-      '  const isWorkspaceScreenFocused = useIsFocused();',
+    ['  const markdownPaths = useWorkspaceMarkdownPathOpener({', [
+      '  const { serverId: normalizedServerId, workspaceId, key: workspaceKey } = useWorkspaceRef();',
+      '  const { commands } = useWorkspaceScreenModel();',
+      '  const workspaceDirectory = getWorkspaceDirectory(useWorkspace(normalizedServerId, workspaceId));',
       '  useEffect(() => {',
-      '    if (!isWorkspaceScreenFocused || !isRouteFocused || !hasHydratedWorkspaceLayoutStore || !workspaceDirectory) return;',
+      '    if (!isFocused || !gate.isContentMounted || !workspaceDirectory) return;',
       '    return registerComposerInsert(workspaceDirectory, async (attachments) => {',
       '      const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];',
       '      let target = resolveFocusedChatTarget({ serverId: normalizedServerId, layout });',
@@ -102,7 +106,7 @@ export function adapt(app) {
       '      }',
       '      if (!target) {',
       '        const draftId = generateDraftId();',
-      '        const tabId = openWorkspaceDraftTab({ draftId });',
+      '        const tabId = commands.tabs.create({ kind: "draft", draftId });',
       '        if (!tabId) return false;',
       '        target = { tabId, draftKey: buildDraftStoreKey({ serverId: normalizedServerId, agentId: tabId, draftId }) };',
       '      }',
@@ -112,14 +116,17 @@ export function adapt(app) {
       '          attachment: createWorkspaceFileAttachment(item),',
       '        });',
       '      }',
-      '      revealWorkspaceTab(workspaceKey, target.tabId);',
+      '      commands.tabs.reveal(target.tabId);',
       '      return true;',
       '    });',
-      '  }, [isWorkspaceScreenFocused, hasHydratedWorkspaceLayoutStore, isRouteFocused, normalizedServerId, workspaceDirectory, workspaceKey, openWorkspaceDraftTab]);',
-      '  const handleCreateDraftTab = useCallback(',
+      '  }, [isFocused, gate.isContentMounted, normalizedServerId, workspaceDirectory, workspaceKey, commands]);',
+      '  const markdownPaths = useWorkspaceMarkdownPathOpener({',
     ].join('\n')],
-    ['      openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),', '      openEditor(workspaceDirectory, location, () => openPreferredWorkspaceTarget({\n        workspaceKey,\n        target: createWorkspaceFileTabTarget(location),'],
-    ['        parentTabId: input.parentTabId,\n      });\n    },\n    [openInSidePane, workspaceKey],', '        parentTabId: input.parentTabId,\n      }));\n    },\n    [openInSidePane, workspaceKey, workspaceDirectory],'],
+  ])
+  patch('src/workspace/screen-model/internal/files-commands.ts', [
+    ['import { FOCUSED_PANE_PLACEMENT }', 'import { openEditor } from "@/vscode/editor";\nimport { FOCUSED_PANE_PLACEMENT }'],
+    ['      host.openTarget.preferred({', '      openEditor(screen.directory, input.location, () => host.openTarget.preferred({'],
+    ['        parentTabId: input.parentTabId,\n      });', '        parentTabId: input.parentTabId,\n      }));'],
   ])
   patch('src/composer/attachments/compact-tray.tsx', [
     ['import { getWorkspaceFileAttachmentKey }', 'import { formatLineRange } from "@/vscode/editor";\nimport { getWorkspaceFileAttachmentKey }'],
