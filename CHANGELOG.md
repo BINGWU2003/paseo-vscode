@@ -1,5 +1,15 @@
 # paseo-for-vscode
 
+## 0.5.0
+
+### Minor Changes
+
+- [#26](https://github.com/BINGWU2003/paseo-vscode/pull/26) [`787b4b8`](https://github.com/BINGWU2003/paseo-vscode/commit/787b4b8174f05993da0e0916a87480ddb244ef28) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 首次升级需使用工作区主机的一次性邀请配对。扩展仅通过设备密钥登录，停止使用旧密码和匿名连接。侧栏与编辑器共享配对，支持查看连接状态、复制诊断和忘记本地配对。改进了草稿引用、断线恢复及上游适配检查。
+
+### Patch Changes
+
+- [#26](https://github.com/BINGWU2003/paseo-vscode/pull/26) [`787b4b8`](https://github.com/BINGWU2003/paseo-vscode/commit/787b4b8174f05993da0e0916a87480ddb244ef28) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 修复打开 Paseo 侧边栏或编辑器时因 `usePathname is not defined` 导致的启动崩溃。
+
 ## 0.4.1
 
 ### Patch Changes
