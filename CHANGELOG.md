@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.4.1
+
+### Patch Changes
+
+- [#24](https://github.com/BINGWU2003/paseo-vscode/pull/24) [`da8ebf0`](https://github.com/BINGWU2003/paseo-vscode/commit/da8ebf076a62d919135ae4f5a9b4e6b98680ae8b) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 将内置 Paseo Web 升级到 v0.23.0，适配新版工作区中的代码引用插入和聊天文件链接打开逻辑。
+
 ## 0.4.0
 
 ### Minor Changes
