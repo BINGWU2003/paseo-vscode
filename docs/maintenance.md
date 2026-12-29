@@ -6,8 +6,9 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/` | VS Code 扩展宿主源码（视图与命令注册、Daemon 发现与 WebSocket 桥接、密码鉴权、编辑器打开与引用、外链校验、项目同步） |
-| `webview/` | 构建时复制到上游 `packages/app/src/` 的独立适配模块（`runtime/websocket-factory.vscode.ts` 与 `vscode/*.ts`） |
+| `src/` | VS Code 扩展宿主源码（视图与命令注册、Daemon 发现与 WebSocket 桥接、设备密钥配对、编辑器打开与引用、外链校验、项目同步） |
+| `shared/` | 双端协议、请求队列、语言与路径工具 |
+| `web/` | WebSocket 工厂、桥接与上游 Hook |
 | `scripts/` | 上游版本核对与升级、Web 构建与源码补丁、变更日志提取与集成测试脚本 |
 | `test/` | 宿主逻辑、代码引用、项目同步、外链校验、Webview 适配与变更日志单元测试 |
 | `upstream/paseo` | 锁定的上游 Paseo Git 子模块（构建时仅导出副本，不修改该目录） |
@@ -21,7 +22,10 @@
 | `pnpm dev` | 开启扩展宿主 `tsdown --watch --sourcemap` 监听编译 |
 | `pnpm lint` | 从仓库根目录检查源码、脚本、测试、构建配置、GitHub Actions 工作流、JSON、YAML 和 Markdown 代码块 |
 | `pnpm lint:fix` | 在相同范围内应用 ESLint 可自动修复的改动，提交前用 `git diff` 核对 |
-| `pnpm typecheck` | 运行 TypeScript 类型检查（`tsc --noEmit`） |
+| `pnpm typecheck` | 先执行 `typecheck:host`，再用 `typecheck:web` 检查真实 Expo 环境中的适配层和全部补丁目标 |
+| `pnpm setup:upstream` | 准备上游副本和依赖，跳过 Expo 导出 |
+| `pnpm test:daemon` | 在临时主目录验证设备邀请、重连和撤销 |
+| `pnpm check:vsix [文件名]` | 校验 VSIX 元数据、依赖许可证、HTML 资源和打包范围 |
 | `pnpm test` | 运行 `test/` 下的 Vitest 单元测试 |
 | `pnpm test:integration` | 运行真实 VS Code 与临时 Paseo Daemon 的 Playwright 端到端冒烟测试 |
 | `pnpm upstream:check` | 校验锁定记录并只读查询上游最新稳定版 |
@@ -47,9 +51,9 @@ pnpm test
 pnpm ext:package
 ```
 
-在 VS Code 中按 `F5` 可启动扩展开发宿主调试。修改宿主代码时可运行 `pnpm dev` 持续编译；修改 `webview/` 或 `scripts/adapt.mjs` 后需重新执行 `pnpm build:web`，然后在开发宿主中运行 `Paseo: Reconnect` 加载最新 Web 产物。
+在 VS Code 中按 `F5` 可启动扩展开发宿主调试。修改宿主代码时可运行 `pnpm dev` 持续编译；修改 `web/` 或 `scripts/adapt.mjs` 后需重新执行 `pnpm build:web`，然后在开发宿主中运行 `Paseo: Reconnect` 加载最新 Web 产物。
 
-首次运行 `pnpm build:web` 会将锁定提交导出到 `.cache/<commit>`、使用上游 npm 锁文件安装工作区依赖并执行 Expo Web 导出；后续构建会比对 `dist/paseo-build`（由锁定提交、`scripts/adapt.mjs`、`scripts/build-web.mjs` 与 `webview/**` 的 SHA-256 计算得出）自动复用缓存产物，但每次都会刷新 `dist/web/upstream.json`。如需强制重建或仅准备补丁副本，可分别运行：
+首次运行 `pnpm build:web` 会将锁定提交导出到 `.cache/<commit>`、使用上游 npm 锁文件安装工作区依赖并执行 Expo Web 导出；后续构建会比对 `dist/paseo-build`（由锁定提交、`scripts/adapt.mjs`、`scripts/build-web.mjs`、补丁清单和模块、`shared/**` 与 `web/**` 的 SHA-256 计算得出）自动复用缓存产物，但每次都会刷新 `dist/web/upstream.json`。如需强制重建或仅准备补丁副本，可分别运行：
 
 ```sh
 node scripts/build-web.mjs --force
@@ -62,18 +66,18 @@ node scripts/build-web.mjs --prepare-only
 
 [CI](../.github/workflows/ci.yml) 在向 `main` 推送、提交以 `main` 为目标的拉取请求或手动触发时，使用仓库锁定的 Paseo 版本执行以下检查。
 
-- `extension`（`ubuntu-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。
-- `cross-platform`（`windows-latest`、`macos-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
+- `extension`（`ubuntu-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。 在 Linux 上安装锁定版本的 CLI，解压成品包并使用 Xvfb 运行真实 Daemon 和桌面测试。
+- `cross-platform`（`windows-latest`、`macos-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck:host`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
 
 ### 上游兼容性检查
 
 [Upstream compatibility](../.github/workflows/upstream.yml) 每天北京时间 13:17（UTC 05:17）运行，也可在 Actions 页面手动触发。运行摘要会显示 `.paseo-release.json` 锁定的版本和 GitHub 上最新的正式版。
 
-版本相同时跳过构建。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG"` 切换到检测到的版本，再运行与 `extension` 相同的检查并上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
+版本相同时跳过构建。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG"` 切换到检测到的版本，再运行静态检查、单测和打包校验并上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
 
 ### VS Code 集成测试
 
-脚本会在临时工作区内先停止 Daemon，打开扩展后再启动它，检查首次离线自动恢复。随后在草稿中保留附件并重启 Daemon，核对 Webview 通道、草稿地址和附件保持不变。
+运行 `pnpm test:daemon` 和 `pnpm test:integration`。后者从离线状态开始，启动隔离 Daemon，再用一次性邀请进行配对。测试检查双视图共享设备、守护进程重启后草稿与附件保持不变，以及设备撤销后两个视图一起返回配对页。若要测试成品包，将 VSIX 解压到空目录，设置 `PASEO_TEST_EXTENSION_PATH` 为其中的 `extension` 目录。
 
 完成 `pnpm build` 后运行 `pnpm test:integration`（[scripts/smoke.mjs](../scripts/smoke.mjs)）。运行前需要：
 
@@ -90,9 +94,11 @@ node scripts/build-web.mjs --prepare-only
 1. 打开侧边栏与编辑器标签页，确认在工作区根目录、子目录与 Git worktree 中均能自动匹配最深层的已有 Paseo 工作区（存在多个同路径工作区时弹出选择框），并可同时保持独立连接。
 2. 分别通过 `Ctrl+L`、编辑器右键菜单和命令面板验证代码引用（包括新建对话发送首条消息前）。选中代码时应附加选中行，无选区时应附加整个文件；新建对话引用后输入框应自动聚焦，跨项目或独立外部文件应直接加入当前草稿而不弹出项目选择。验证资源管理器多文件引用，并确认点击草稿中的选区附件可精确恢复原选区（内容变更时提示告警并跳到原始行首），已发送消息中的附件继续跳回 VS Code 原文件及对应行范围。
 3. 验证任一工作区目录及主动引用的外部文件都能直接打开；切换 `paseo.fileOpenMode`（`vscode` / `auto` / `preview`）应即时生效且不重载视图，聊天文件链接按配置分别在 VS Code 或内置预览中打开，代码引用附件始终跳回 VS Code。`vscode` 模式下其他本地文件首次打开时应请求确认，取消后不跳转，确认后本次会话再次打开同一文件无需确认。文件不存在时应有提示。HTTP/HTTPS 外链由默认浏览器打开。
-4. 在启用密码的 Daemon 上验证 `Paseo: Set Daemon Password`、`Paseo: Reconnect` 与 `Paseo: Forget Daemon Password` 行为正常。
+4. 新窗口中首次配对，确认重载可恢复。执行 `Paseo: Forget Pairing` 后重新获取邀请。在主机端撤销设备并验证两视图拒绝匿名回退。
 
 ## 同步上游
+
+[升级与失败回滚](upstream.md) 说明了版本检查和产物恢复步骤。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -115,7 +121,7 @@ pnpm test
 
 确认无误后，请将 `upstream/paseo` 子模块指针、`.paseo-release.json` 以及同步更新后的 README 上游徽章一并提交。
 
-上游兼容性检查报错时，优先检查日志中首个失配的锚点或集成点。补丁与适配逻辑集中在 [scripts/adapt.mjs](../scripts/adapt.mjs)、`webview/` 与 `src/`，详见 [Web 差异说明](web-diff-summary.md)。
+上游兼容性检查报错时，优先检查日志中首个失配的锚点或集成点。补丁与适配逻辑集中在 [scripts/adapt.mjs](../scripts/adapt.mjs)、`web/` 与 `src/`，详见 [Web 差异说明](web-diff-summary.md)。
 
 ## 自动发布
 

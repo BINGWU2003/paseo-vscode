@@ -24,7 +24,14 @@ npm install -g @getpaseo/cli
 paseo daemon start
 ```
 
-3. **打开并连接**：点击活动栏中的 **Paseo**（`Paseo: Open Sidebar`），或在命令面板运行 `Paseo: Open in Editor`。如果 Daemon 启用了密码保护，运行 `Paseo: Set Daemon Password` 将密码按地址保存到 VS Code SecretStorage。
+3. **配对设备**。点击活动栏的 **Paseo**，在配对页粘贴工作区主机生成的一次性邀请令牌或包含邀请的完整链接。可在 Paseo 的「设置 → 当前主机 → 设备 → 连接其他设备」中获取邀请，也可在工作区终端运行以下命令。将 `ACCOUNT_ID` 换成 `paseo access ls` 列出的本人账户 ID。
+
+```sh
+paseo access ls
+paseo access invite --add-device ACCOUNT_ID --expires 10m
+```
+
+**从旧版升级**也需要首次配对。扩展只使用设备密钥，即使主机允许免登录访问也需要邀请。旧密码不再读取，也不会自动删除。邀请仅使用一次，请勿分享。扩展只连接工作区主机的回环地址，不会根据链接切换到外部主机或启用中继。若主机无法报告设备凭据，请升级 Daemon。
 
 ## 常用操作
 
@@ -45,8 +52,10 @@ paseo daemon start
 | `Paseo: Reconnect` | 侧边栏标题栏 | 重载已打开的 Paseo 视图并重新连接 Daemon |
 | `Paseo: Show Diagnostics` | 命令面板 / 侧边栏更多操作 | 查看扩展、Web 与 Daemon 版本、宿主平台和各视图连接状态，可复制报告 |
 | `Reference in Paseo` | `Ctrl+L` / 编辑器与资源管理器右键（**Reference in Paseo**） | 将当前文件、选区或资源管理器选中文件附加到活跃的 Paseo 对话输入框 |
-| `Paseo: Set Daemon Password` | 命令面板 | 为当前地址保存 Daemon 密码到 VS Code SecretStorage 并重连 |
-| `Paseo: Forget Daemon Password` | 命令面板 | 从 VS Code SecretStorage 删除当前地址已保存的密码并重连 |
+| `Paseo: Pair Device` | 命令面板 | 配对或更换当前主机的设备身份 |
+| `Paseo: Forget Pairing` | 命令面板 | 清除本地密钥并断开两个视图。要撤销主机授权，请在 Paseo 中移除设备 |
+| `Paseo: Connection Status` | 命令面板 | 查看版本、设备认证和连接状态 |
+| `Paseo: Copy Diagnostics` | 命令面板 | 复制不含邀请和密钥的诊断信息 |
 
 ## 设置项
 
@@ -66,10 +75,10 @@ paseo daemon start
 ## 连接、安全与注意事项
 
 - **仅限本机回环 TCP** — 仅支持工作区宿主上的本机回环地址（`127.0.0.1`、`localhost`、`[::1]`）；监听所有网卡的配置（`0.0.0.0`、`[::]`）会映射到回环地址。当前不支持远程主机、Relay、Unix Socket 或 Windows 命名管道。
-- **首次连接** — 若 Daemon 尚未启动，在工作区终端执行 `paseo daemon start`。扩展会按 2、4、8、16、30 秒的间隔重新检查地址，之后每 30 秒重试。可随时点击「立即重试」。密码缺失或错误时，点击「设置密码」打开 VS Code 密码输入框。
-- **断线重连** — Daemon 在原地址恢复后，Paseo 会保留当前页面并自动重连。「立即重试」可提前触发重连。地址变更、更新密码或运行 `Paseo: Reconnect` 会重新加载视图。
-- **诊断信息** — `Paseo: Show Diagnostics` 显示各视图的回环地址和状态。报告不含密码、主机名或项目路径，点击「复制」后才会写入剪贴板。
-- **宿主侧密码管理** — Daemon 密码按地址保存在 VS Code SecretStorage 中，仅由扩展宿主在 WebSocket `hello` 握手时注入鉴权，不会暴露给 Webview 页面。
+- **首次连接** — 若 Daemon 尚未启动，在工作区终端执行 `paseo daemon start`。扩展会按 2、4、8、16、30 秒的间隔重新检查地址，之后每 30 秒重试。可随时点击「立即重试」。
+- **断线重连** — Daemon 在原地址恢复后，Paseo 会保留当前页面并自动重连。「立即重试」可提前触发重连。地址变更或运行 `Paseo: Reconnect` 会重新加载视图。
+- **诊断信息** — `Paseo: Show Diagnostics` 显示各视图的回环地址和状态。报告不含密码、主机名或项目路径，也可从状态栏复制。
+- **设备密钥** — 侧栏和编辑器按主机身份共享 VS Code SecretStorage 中的凭据。主机撤销设备后，需要重新获取邀请。扩展不会更改主机的访问控制策略。
 - **工作区文件校验** — Paseo 会解析符号链接，按真实路径校验文件。主动引用和确认打开的文件仅在当前窗口会话内记住。`auto` 模式下，聊天中指向工作区外的文件链接会直接回退到 Paseo 内置预览而不弹窗确认；`vscode` 模式下取消确认后不会打开文件。文件不存在或无法打开时会显示提示，聊天链接还会回退到 Paseo 预览。
 
 ## 更多信息

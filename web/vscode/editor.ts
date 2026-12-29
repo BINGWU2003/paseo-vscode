@@ -1,6 +1,6 @@
-import type { HostMessage } from './protocol'
+import type { HostMessage } from '../../shared/protocol'
+import { createRequests } from '../../shared/rpc'
 import { fileOpenMode, folders, onHostMessage, send } from './bootstrap'
-import { createRequests } from './requests'
 
 export interface Location {
   referenceId?: string
@@ -32,11 +32,11 @@ export function parseWorkspaceFileSubtitle(subtitle: string): Location {
     : { path: subtitle }
 }
 
-const files = createRequests<Extract<HostMessage, { type: 'editorResult' }>>(() => crypto.randomUUID(), 5000)
+const files = createRequests<Extract<HostMessage, { type: 'editorResult' }>>(() => crypto.randomUUID(), 10000)
 onHostMessage((message) => {
   // A native confirmation dialog can outlast the bridge timeout.
   if (message.type === 'editorPending')
-    files.pause(message.id)
+    files.extend(message.id)
   if (message.type === 'editorResult')
     files.complete(message)
 })

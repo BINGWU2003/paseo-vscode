@@ -7,6 +7,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { activate } from '../src/index'
 
+import { generateDeviceKeypair, serializeDeviceKeypairJson } from '../upstream/paseo/packages/client/src/device-auth'
+
+vi.mock('../src/pairing', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/pairing')>()
+  return { ...actual, dial: vi.fn(async (_endpoint, _signal, _identity, saved) => saved ?? { serverId: 'local', daemonPublicKeyB64: 'daemon' }) }
+})
 const api = vi.hoisted(() => ({
   provider: vi.fn(),
   command: vi.fn(),
@@ -42,6 +48,7 @@ vi.mock('vscode', () => ({
     constructor(public start: object, public end: object) {}
   },
   window: {
+    createStatusBarItem: () => ({ show: vi.fn(), dispose: vi.fn() }),
     registerWebviewViewProvider: api.provider,
     showErrorMessage: api.error,
     showInformationMessage: api.information,
@@ -86,7 +93,7 @@ function online() {
 
 async function sidebar(probe = vi.fn(async () => online())) {
   vi.stubGlobal('fetch', probe)
-  activate({ extensionUri: '/extension', extension: { packageJSON: { version: '0.3.4' } }, subscriptions: [], secrets: { get: vi.fn() } } as unknown as ExtensionContext)
+  activate({ extensionUri: '/extension', extension: { packageJSON: { version: '0.3.4' } }, subscriptions: [], secrets: { get: vi.fn(async () => JSON.stringify({ keys: serializeDeviceKeypairJson(generateDeviceKeypair()), serverId: 'local', daemonPublicKeyB64: 'daemon', credentialId: 'cred' })) } } as unknown as ExtensionContext)
   const provider: WebviewViewProvider = api.provider.mock.calls[0][1]
   const webview = {
     html: '',
@@ -173,7 +180,7 @@ it('probes the public health route without credentials and copies only diagnosti
   expect(report).not.toContain('private')
 })
 
-it('keeps the live page through connection loss and distinguishes a rejected password from an outage', async () => {
+it('keeps the live page through connection loss and distinguishes a revoked key from an outage', async () => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   const address = server.address()
@@ -188,12 +195,16 @@ it('keeps the live page through connection loss and distinguishes a rejected pas
     await send({ type: 'connect', id, data: `ws://${api.endpoint}/ws` })
     const [peer] = await ready
     await vi.waitFor(() => expect(webview.postMessage).toHaveBeenCalledWith({ type: 'open', channel, id }))
+    await send({ type: 'send', id, data: JSON.stringify({ type: 'hello', protocolVersion: 1 }) })
+    await once(peer, 'message')
+    peer.send(JSON.stringify({ type: 'hello.challenge', nonce: 'nonce', serverId: 'local', daemonPublicKeyB64: 'daemon' }))
+    await once(peer, 'message')
     return peer
   }
   const states = () => webview.postMessage.mock.calls.filter(([m]) => m.type === 'connectionState').map(([m]) => m.state)
   try {
     const peer = await connect()
-    const accepted = JSON.stringify({ type: 'session', message: { type: 'status', payload: { status: 'server_info' } } })
+    const accepted = JSON.stringify({ type: 'session', message: { type: 'status', payload: { status: 'server_info', serverId: 'local', currentCredentialId: 'cred' } } })
     peer.send(accepted)
     await vi.waitFor(() => expect(states()).toEqual(['online']))
     peer.close()
@@ -207,10 +218,9 @@ it('keeps the live page through connection loss and distinguishes a rejected pas
     expect(webview.html).toBe(original)
     next.close()
     const rejected = await connect()
-    rejected.send(JSON.stringify({ type: 'hello.rejected', reason: 'incorrect_password' }))
+    rejected.send(JSON.stringify({ type: 'hello.rejected', reason: 'credential_revoked' }))
     rejected.close(4003)
-    await vi.waitFor(() => expect(states().at(-1)).toBe('incorrect'))
-    expect(webview.html).toBe(original)
+    await vi.waitFor(() => expect(webview.html).toContain('data-state="revoked"'))
   }
   finally {
     dispose()
@@ -295,7 +305,7 @@ it('matches manual project replies to the requested folder and cancels the previ
   await send({ ...error, folder: '/wrong' })
   await send({ ...error, serverId: 'other' })
   expect(api.error).not.toHaveBeenCalled()
-  expect(vi.getTimerCount()).toBe(startupTimers + 1)
+  expect(vi.getTimerCount()).toBe(1)
   await run('paseo.refresh')
   await add
   expect(vi.getTimerCount()).toBe(startupTimers)
@@ -458,7 +468,6 @@ it('updates folders in place and adds new roots without navigating away from a d
 it('resyncs folders changed while offline and releases pending adds on disconnect or timeout', async () => {
   vi.useFakeTimers()
   const { webview, send } = await sidebar()
-  const startupTimers = vi.getTimerCount()
   const ready = (folders: string[]) => send({ type: 'projectsReady', folders, unmatched: folders, hasWorkspace: false })
   const first = ready(['/repo'])
   await vi.advanceTimersByTimeAsync(0)
@@ -469,14 +478,14 @@ it('resyncs folders changed while offline and releases pending adds on disconnec
   await ready(['/repo'])
   expect(webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'checkProjects', folders: ['/new'] }))
   const pending = ready(['/new'])
-  await vi.advanceTimersByTimeAsync(30001)
+  await vi.advanceTimersByTimeAsync(60001)
   await pending
   const retry = ready(['/new'])
   await vi.advanceTimersByTimeAsync(0)
   expect(webview.postMessage).toHaveBeenCalledTimes(4)
   await send({ type: 'projectsOffline' })
   await retry
-  expect(vi.getTimerCount()).toBe(startupTimers)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('retries failed daemon adds on the next sync and ignores stale acknowledgements', async () => {

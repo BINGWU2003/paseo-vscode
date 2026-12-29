@@ -1,8 +1,11 @@
+import type { Events } from './events'
 import type { ProjectTarget } from './projects'
 import type { ReferenceItem } from './reference'
 import { dirname, isAbsolute, relative, sep } from 'node:path'
 
 export interface InsertView {
+  events: Events
+  readonly epoch?: number
   visible: () => boolean
   composer?: { root: string | null, targetId: string }
   projects?: ProjectTarget
@@ -14,11 +17,12 @@ export async function insertReferences(
   items: ReferenceItem[],
   folderOf: (path: string) => string | undefined,
 ) {
+  const epoch = view.epoch
   const initial = view.composer
   if (!view.visible() || !items.length)
     return 'unavailable'
   if (initial?.root)
-    return await view.insert(items, initial.targetId) ? 'inserted' : 'failed'
+    return (await view.insert(items, initial.targetId)) ? 'inserted' : 'failed'
 
   // With no active project, the first file determines the destination for the entire selection.
   const projects = view.projects
@@ -32,14 +36,19 @@ export async function insertReferences(
   if (!isAbsolute(root) || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child))
     return 'unavailable'
   // Navigation is asynchronous. Never send to the old draft or an intermediate route.
-  const deadline = Date.now() + 10000
-  while (view.visible() && Date.now() < deadline) {
-    if (view.projects && (view.projects.channel !== projects.channel || view.projects.serverId !== projects.serverId))
-      return 'unavailable'
+  const target = await view.events.wait(() => {
+    if (
+      !view.visible()
+      || view.epoch !== epoch
+      || (view.projects && (view.projects.channel !== projects.channel || view.projects.serverId !== projects.serverId))
+    ) {
+      return null
+    }
     const next = view.composer
     if (next && next !== initial && next.root && !relative(next.root, root))
-      return await view.insert(items, next.targetId) ? 'inserted' : 'failed'
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  return 'unavailable'
+      return next.targetId
+  })
+  if (!target || view.epoch !== epoch || view.composer?.targetId !== target)
+    return 'unavailable'
+  return (await view.insert(items, target)) ? 'inserted' : 'failed'
 }

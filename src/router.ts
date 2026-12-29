@@ -1,16 +1,18 @@
 import type { QuickPickItem, ViewColumn } from 'vscode'
-import type { ConnectionAction, FileOpenMode, HostMessage, ProjectsReady, ReferenceItem, SocketCommand, ViewMessage } from '../webview/vscode/protocol'
+import type { ConnectionAction, FileOpenMode, HostMessage, ProjectsReady, ReferenceItem, SocketCommand, ViewMessage } from '../shared/protocol'
 import type { InsertView } from './insert'
 import type { EditorAccess } from './navigation'
 import type { AutoOpenWorkspace, createWorkspaceSync, ProjectTarget } from './projects'
 import { randomUUID } from 'node:crypto'
 import { window } from 'vscode'
-import { isViewMessage } from '../webview/vscode/protocol'
-import { createRequests } from '../webview/vscode/requests'
+import { t } from '../shared/i18n'
+import { isViewMessage } from '../shared/protocol'
+import { createRequests } from '../shared/rpc'
 import { openExternal } from './external'
 import { openFile } from './navigation'
 
 export interface HostServices {
+  activity: () => void
   action: (name: ConnectionAction) => void
   editorAccess: EditorAccess
   pickWorkspace: (choices: QuickPickItem[]) => Promise<number | null>
@@ -30,7 +32,7 @@ export function createRouter(
   socket: (message: SocketCommand) => void,
 ) {
   const inserts = createRequests<Extract<ViewMessage, { type: 'insertResult' }>>(randomUUID, 5000)
-  const additions = createRequests<Extract<ViewMessage, { type: 'addProjectResult' }>>(randomUUID, 30000)
+  const additions = createRequests<Extract<ViewMessage, { type: 'addProjectResult' }>>(randomUUID, 60000)
   const initialRevision = host.folderRevision()
   let disposed = false
   let composer: InsertView['composer']
@@ -63,9 +65,9 @@ export function createRouter(
         )
         if (!disposed && !forReference && reply !== null && !reply?.ok) {
           if (reply?.message)
-            void window.showErrorMessage(`Could not add ${folder} to Paseo. ${reply.message}`)
+            void window.showErrorMessage(t(`Could not add ${folder} to Paseo. ${reply.message}`, `无法将 ${folder} 添加到 Paseo。${reply.message}`))
           else if (!reply)
-            void window.showWarningMessage(`Paseo did not confirm adding ${folder}. Try again.`)
+            void window.showWarningMessage(t(`Paseo did not confirm adding ${folder}. Try again.`, `未收到添加 ${folder} 的确认，请重试。`))
         }
         return reply?.ok === true && (forReference && reply.root ? reply.root : true)
       },
@@ -91,11 +93,12 @@ export function createRouter(
     if (disposed || !isViewMessage(message, channel))
       return
     switch (message.type) {
+      case 'activity': return host.activity()
       case 'connectionAction': return host.action(message.action)
       case 'projectsReady': return ready(message)
       case 'pickWorkspace': {
         if (message.requestId)
-          additions.pause(message.requestId)
+          additions.extend(message.requestId, 360000)
         const index = await host.pickWorkspace(message.choices)
         if (!disposed)
           await post({ type: 'workspacePicked', id: message.id, index })
@@ -110,7 +113,7 @@ export function createRouter(
       case 'addProjectResult': return additions.complete(message)
       case 'projectNavigationError':
         if (projects?.serverId === message.serverId)
-          void window.showErrorMessage(`Could not open ${message.folder} in Paseo. ${message.message}`)
+          void window.showErrorMessage(t(`Could not open ${message.folder} in Paseo. ${message.message}`, `无法在 Paseo 打开 ${message.folder}。${message.message}`))
         return
       case 'composerReady':
         composer = message.ready ? { root: message.root, targetId: message.targetId } : undefined
@@ -119,9 +122,10 @@ export function createRouter(
       case 'openExternal': return openExternal(message.url)
       case 'openFile': {
         const { id } = message
+        const expires = Date.now() + 295000
         if (!await post({ type: 'editorPending', id }) || disposed)
           return
-        const result = await openFile(message, host.editorAccess, host.workspacePaths(), host.column, () => !disposed, host.fileOpenMode())
+        const result = await openFile(message, host.editorAccess, host.workspacePaths(), host.column, () => !disposed && Date.now() < expires, host.fileOpenMode())
         if (!disposed)
           await post({ type: 'editorResult', id, ...result })
         return
