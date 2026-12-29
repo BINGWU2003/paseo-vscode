@@ -4,7 +4,7 @@
 
 [English](README.md) · **简体中文**
 
-[![Paseo v0.22.4 Stable](https://img.shields.io/badge/Paseo-v0.22.4_Stable-27864a)](https://github.com/getpaseo/paseo/releases/tag/v0.22.4)
+[![Paseo v0.23.0 Stable](https://img.shields.io/badge/Paseo-v0.23.0_Stable-27864a)](https://github.com/getpaseo/paseo/releases/tag/v0.23.0)
 
 在 VS Code 侧边栏或编辑器标签页中使用官方 [Paseo](https://github.com/getpaseo/paseo) Web 客户端。按 **Ctrl+L** 将当前文件或选区快速附加到活跃的 Paseo 对话输入框，点击工作区文件附件即可跳回 VS Code 中的原文件与对应行范围。
 

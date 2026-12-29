@@ -4,7 +4,7 @@
 
 **English** · [简体中文](https://github.com/BINGWU2003/paseo-vscode/blob/main/README.zh-CN.md)
 
-[![Paseo v0.22.4 Stable](https://img.shields.io/badge/Paseo-v0.22.4_Stable-27864a)](https://github.com/getpaseo/paseo/releases/tag/v0.22.4)
+[![Paseo v0.23.0 Stable](https://img.shields.io/badge/Paseo-v0.23.0_Stable-27864a)](https://github.com/getpaseo/paseo/releases/tag/v0.23.0)
 
 Use the official [Paseo](https://github.com/getpaseo/paseo) web client in the VS Code sidebar or an editor tab. Press **Ctrl+L** to attach the current file or selection to your active chat input, and click a workspace file attachment to jump back to the original file and lines in VS Code.
 
