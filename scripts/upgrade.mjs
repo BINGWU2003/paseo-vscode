@@ -35,7 +35,7 @@ export function withRollback(root, apply, restore) {
   rmSync(backup, { recursive: true, force: true })
 }
 
-export function upgrade(git, current, next) {
+export function upgrade(git, current, next, { packageVsix = false } = {}) {
   const original = git('rev-parse', '--abbrev-ref', 'HEAD')
   const checkout = commit => git('checkout', '--detach', commit)
   withRollback(
@@ -50,7 +50,7 @@ export function upgrade(git, current, next) {
           throw new Error(`Missing Paseo badge in ${doc}`)
         writeFileSync(doc, badge)
       }
-      for (const task of ['typecheck', 'test', 'build']) {
+      for (const task of ['typecheck', 'test', packageVsix ? 'ext:package' : 'build']) {
         execFileSync('pnpm', [task], { stdio: 'inherit', shell: process.platform === 'win32' })
       }
     },

@@ -1,20 +1,46 @@
 name: CI
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '31 4 * * 1'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      original:
+        type: string
+        default: ''
+    outputs:
+      artifact-id:
+        description: Tested VSIX artifact
+        value: ${{ jobs.extension.outputs.artifact-id }}
+      sha256:
+        description: SHA-256 of the VSIX used for desktop tests
+        value: ${{ jobs.extension.outputs.sha256 }}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   extension:
+    if: github.event_name != 'schedule'
+    timeout-minutes: 45
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 1
           submodules: true
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -23,35 +49,62 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm ext:package
+      - run: pnpm verify
+      - if: inputs.original == ''
+        run: pnpm ext:package
+      - name: Recover the original VSIX for desktop tests
+        if: inputs.original != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ inputs.original }}
+        run: |
+          version=$(jq -er .version package.json)
+          vsix="paseo-for-vscode-$version.vsix"
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "$vsix"
+          echo "$ORIGINAL  $vsix" | sha256sum --check
+      - name: Fingerprint the VSIX
+        id: package
+        run: |
+          vsix=$(jq -r '"\(.name)-\(.version).vsix"' package.json)
+          pnpm check:vsix "$vsix"
+          echo "vsix=$vsix" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$vsix" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Verify device login and the packaged desktop extension
+        env:
+          VSIX: ${{ steps.package.outputs.vsix }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
           version=$(node -p "require('./.paseo-release.json').tag.slice(1)")
           npm install --prefix "$RUNNER_TEMP/paseo-tests" "@getpaseo/cli@$version" @vscode/test-electron@2
           export PATH="$RUNNER_TEMP/paseo-tests/node_modules/.bin:$PATH"
           export VSCODE_TEST_EXE=$(node -e 'require(process.env.RUNNER_TEMP+"/paseo-tests/node_modules/@vscode/test-electron").downloadAndUnzipVSCode().then(console.log)' | tail -1)
           test -x "$VSCODE_TEST_EXE"
-          unzip -q ./*.vsix 'extension/*' -d "$RUNNER_TEMP/packaged"
+          unzip -q "$VSIX" 'extension/*' -d "$RUNNER_TEMP/packaged"
           export PASEO_TEST_EXTENSION_PATH="$RUNNER_TEMP/packaged/extension"
           pnpm test:daemon
           xvfb-run -a pnpm test:integration
+          echo "$SHA256  $VSIX" | sha256sum --check
       - uses: actions/upload-artifact@v7
+        id: upload
         with:
-          name: paseo-for-vscode
-          path: '*.vsix'
+          name: paseo-for-vscode-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.vsix }}
+          if-no-files-found: error
+          compression-level: 0
 
   cross-platform:
+    if: github.event_name != 'schedule'
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &host-checks
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 1
           submodules: true
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -63,3 +116,9 @@ jobs:
       - run: pnpm typecheck:host
       - run: pnpm test
       - run: pnpm build:host
+
+  arm64:
+    if: github.event_name == 'schedule'
+    timeout-minutes: 20
+    runs-on: macos-15
+    steps: *host-checks
