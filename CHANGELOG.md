@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.5.1
+
+### Patch Changes
+
+- [#30](https://github.com/BINGWU2003/paseo-vscode/pull/30) [`10cb9e9`](https://github.com/BINGWU2003/paseo-vscode/commit/10cb9e9522e57b0e3f6156b537ce827577203adc) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 将内置 Paseo Web 升级到 v0.23.1，修复打开缓存聊天时，待同步消息超过一页会导致“正在更新消息”提示长时间停留的问题。
+
 ## 0.5.0
 
 ### Minor Changes
