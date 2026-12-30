@@ -64,16 +64,17 @@ node scripts/build-web.mjs --prepare-only
 
 ### CI 检查
 
-[CI](../.github/workflows/ci.yml) 在向 `main` 推送、提交以 `main` 为目标的拉取请求或手动触发时，使用仓库锁定的 Paseo 版本执行以下检查。
+[CI](../.github/workflows/ci.yml) 在以 `main` 为目标的拉取请求上直接运行。同一 PR 有新提交时取消旧检查。推送到 `main` 时由 [Publish Extension](../.github/workflows/release.yml) 调用一次相同的 CI，结果在该次发布工作流中查看。手动运行 **CI** 只检查和打包，手动在 `main` 运行 **Publish Extension** 时输入原版本 PR 的完整合并 SHA，仅可补发已有正式 Release。
 
-- `extension`（`ubuntu-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm ext:package` 并上传 `*.vsix` 产物。 在 Linux 上安装锁定版本的 CLI，解压成品包并使用 Xvfb 运行真实 Daemon 和桌面测试。
-- `cross-platform`（`windows-latest`、`macos-latest`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck:host`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
+- `extension`（`ubuntu-latest`）：安装锁定依赖，运行 `pnpm verify`（lint、类型检查和单测）与 `pnpm ext:package`，记录 VSIX 的 SHA-256。安装锁定版本的 CLI，解压该 VSIX，运行隔离的真实 Daemon 测试和 Xvfb 下的 VS Code 桌面测试。通过后上传成品包，返回产物 ID 和 SHA-256。
+- `cross-platform`（`windows-latest`、`macos-15-intel`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck:host`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
+- 每周一北京时间 12:31 在 `macos-15`（ARM64）单独运行相同的宿主检查，使用仓库锁定的子模块。定时任务不打包。
 
 ### 上游兼容性检查
 
 [Upstream compatibility](../.github/workflows/upstream.yml) 每天北京时间 13:17（UTC 05:17）运行，也可在 Actions 页面手动触发。运行摘要会显示 `.paseo-release.json` 锁定的版本和 GitHub 上最新的正式版。
 
-版本相同时跳过构建。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG"` 切换到检测到的版本，再运行静态检查、单测和打包校验并上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
+先检查 Git 子模块指针和锁定标签的远程提交（带注释标签取解引用后的提交）。标签缺失、移动或查询失败均中止。版本相同时跳过构建，手动勾选 `force` 可对相同锁定版本运行类型检查、单测、打包与 lint。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG" --package`。升级脚本运行类型检查和单测，最后用 `pnpm ext:package` 完成构建和打包校验。工作流再运行 lint，通过后上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
 
 ### VS Code 集成测试
 
@@ -167,7 +168,7 @@ pnpm changeset
 
 按提示选择版本递增类型（`patch` / `minor` / `major`）并填写面向用户的简体中文变更说明，将生成的 `.changeset/*.md` 文件随 PR 一并提交。纯文档、CI 或内部调整可不添加 changeset。若之前的功能 PR 漏了变更集，可单独提交一份补上。
 
-每次推送到 `main` 会独立检查待发布变更和版本号。若 `.changeset/` 中只有 `README.md` 与 `config.json`，Changesets 不会创建版本 PR；提交标题中的 `feat` 或 `fix` 不会自动触发版本递增。
+仅 `main` 上版本未变的普通推送在来源检查与三平台 CI 全部通过后运行 Changesets。更新版本 PR 前会再次读取 `main` 的最新提交，若已前进则跳过本次更新。若 `.changeset/` 中只有 `README.md` 与 `config.json`，Changesets 不会创建版本 PR；提交标题中的 `feat` 或 `fix` 不会自动触发版本递增。
 
 #### 2. 合并自动生成的版本 PR
 
@@ -177,17 +178,17 @@ pnpm changeset
 - 由 `@changesets/changelog-github` 生成的 `CHANGELOG.md`（包含 PR、提交链接与作者）
 - 已消费的 `.changeset/*.md` 文件已删除
 
-> 注意：由于该 PR 由内置 `GITHUB_TOKEN` 创建，GitHub 不会自动为其触发 `CI` 工作流；核对版本号与 `CHANGELOG.md` 后直接合并即可，合并后的发布任务会在打包前完整运行 `lint`、类型检查与单元测试。
+> 合并版本 PR 后，发布流程会对 `main` 上的新提交执行完整 CI。Linux、Windows、macOS 的检查全部成功后，`release` 任务才会运行。
 
 #### 3. 自动打包与发布
 
-合并版本 PR 后，`release` 任务比较本次推送前后的 `package.json` 版本号。版本未变或 `vX.Y.Z` 标签已存在时，工作流会在摘要中说明原因并跳过发布；版本变化但 `CHANGELOG.md` 缺少对应说明时任务报错。检查通过后依次执行：
+普通推送版本未变时跳过发布。版本变动时，`source` 要求当前提交恰好是同仓库 `changeset-release/main` → `main` 已合并 PR 的合并提交。手动补发也要通过相同检查，并确认输入的提交属于 `main` 历史。扩展标识须保持一致，稳定版本须相对第一父提交严格递增，递归检查 `.changeset/`（含 `pre/`），不能遗留变更集，更新日志首个版本须匹配并有正文。锁定提交还须与子模块指针一致。
 
-1. 初始化 `upstream/paseo` 子模块并运行 `pnpm lint`、`pnpm typecheck` 与 `pnpm test`。
-2. 打包 VSIX，读取包内 `extension/dist/web/upstream.json` 校验扩展版本号、`stable` 通道、`getpaseo/paseo` 仓库以及与 `.paseo-release.json` 一致的 Paseo 标签和提交。校验通过后将版本信息追加到更新说明末尾，记录 SHA-256 校验值，创建 GitHub Release 并上传安装包。
-3. `marketplace` 与 `open-vsx` 任务并行下载该安装包，校验 SHA-256 后分别使用 `--skip-duplicate` 发布。
+1. `release` 按版本串行执行。首次发布仅在标签和 Release 都不存在时，按产物 ID 下载本次 Linux 桌测使用的 VSIX，核对 SHA-256 并运行 `pnpm check:vsix`，包括包内扩展版本、`getpaseo/paseo`、`stable`、锁定标签和提交。
+2. 创建指向合并提交的正式 Release，上传该包，在说明中记录上游信息、合并提交和 SHA-256。核对标签实际指向、Release 目标、说明和 GitHub 返回的资产摘要后才开放市场任务。
+3. `marketplace` 与 `open-vsx` 各自按版本串行，两个市场并行复核正式 Release，下载原包，校验摘要及包内容，使用 `--skip-duplicate` 发布。仅 Marketplace 可使用 OIDC。缺少 `OVSX_PAT` 会使 Open VSX 任务失败，补齐后重试。
 
-例如，扩展 `0.3.4` 使用 Paseo `v0.22.4` 构建时，发布说明末尾会显示以下内容：
+例如，扩展 `0.3.4` 使用 Paseo `v0.22.4` 构建时，发布说明中会显示以下上游信息：
 
 > Extension v0.3.4 · [Paseo Web v0.22.4](https://github.com/getpaseo/paseo/releases/tag/v0.22.4) · [c0accf57](https://github.com/getpaseo/paseo/commit/c0accf5796c054f3c5a7efb20db2e85ea9af049e) · Stable
 
@@ -195,27 +196,12 @@ pnpm changeset
 
 在 [Actions](https://github.com/BINGWU2003/paseo-vscode/actions/workflows/release.yml) 查看运行结果：
 
-- 打包失败且尚未创建标签时，修复后可对 `main` 手动执行 **Run workflow**，工作流会检查变更集并允许发布已有更新说明且未打标签的当前版本。
-- GitHub Release 成功后若某个市场发布失败，请在原运行中选择 **Re-run failed jobs**，复用该版本的安装包与 SHA-256 校验值；两个市场均会自动跳过已发布的同版本。
-- 若需修改已公开发布的包内容，请通过新的 changeset 递增版本号后重新发布。
+- 首次发布尚无 Release 时，CI 失败或产物过期请重跑原推送记录。手动执行不能创建 Release 或更新版本 PR。
+- 已正式发布的版本可在 **Publish Extension** 选择 `main`，填写原版本 PR 的完整 40 位合并 SHA。即使主分支已经前进，也会在该提交重跑三平台检查。CI 前先探测原件，Linux 下载、校验并解压原包进行桌测。发布前再次比对原摘要、桌测摘要和当前 Release，出现冲突即中止。
+- 已创建正式 Release 时，即使重新跑了完整 CI，也只采用原 Release 中的 VSIX 和摘要。某个市场失败时选 **Re-run failed jobs**，任务会重新核实标签、提交、正式发布状态、原包摘要和下载内容。
+- 仅有标签、草稿、预发布、缺少摘要或附件、提交不一致、摘要冲突均会中止。不要覆盖已有资产或移动标签。旧版 Release 没有可核对的摘要时不能自动补发。需要改变包内容时请走新版本 PR。
 
 发布完成后，在 [GitHub Releases](https://github.com/BINGWU2003/paseo-vscode/releases) 核对安装包与更新日志，在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=BINGWU2003.paseo-for-vscode) 和 [Open VSX](https://open-vsx.org/extension/BINGWU2003/paseo-for-vscode) 核对版本、图标与 **Changelog** 标签页。市场审核和索引可能需要一些时间。
-
-## 手动发布
-
-仅在需要脱离 GitHub Actions 应急发布时使用：
-
-1. 核对 `package.json` 的 `publisher`（`BINGWU2003`）与版本号，确保该版本号尚未在目标市场发布。
-2. 运行 `pnpm ext:package` 生成 VSIX，并在本地 VS Code 安装完成上方手工验收。
-3. 使用已验收的同一份 VSIX 在 Marketplace 管理页手动上传，或配置发布凭据后在 PowerShell 中执行：
-
-```powershell
-$manifest = Get-Content -Raw package.json | ConvertFrom-Json
-$vsix = "./$($manifest.name)-$($manifest.version).vsix"
-pnpm ext:publish $vsix
-# 可选：手动发布到 Open VSX（需先设置 $env:OVSX_PAT）
-# pnpm exec ovsx publish $vsix -p $env:OVSX_PAT
-```
 
 ## 升级与发版文档核对项
 

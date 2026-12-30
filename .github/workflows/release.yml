@@ -4,14 +4,58 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Original version PR merge SHA for an existing Release
+        type: string
+        required: true
 
 permissions:
   contents: read
 
+env:
+  RELEASE_SCRIPT: ${{ github.event_name == 'workflow_dispatch' && 'gate/scripts/release.mjs' || 'scripts/release.mjs' }}
+
 jobs:
+  source:
+    name: Verify the version PR
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.bump.outputs.commit }}
+      original: ${{ steps.bump.outputs.original }}
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '2' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: node scripts/release.mjs detect
+
+  ci:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.source.outputs.commit }}
+      original: ${{ needs.source.outputs.original }}
+
   version:
     name: Create or update version PR
-    if: github.ref == 'refs/heads/main'
+    needs: [ci, source]
+    timeout-minutes: 15
+    if: github.event_name == 'push' && needs.source.outputs.version == ''
     runs-on: ubuntu-latest
     concurrency: changesets-main
     permissions:
@@ -30,7 +74,19 @@ jobs:
             cache: pnpm
       - &install
           run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check main immediately before updating the PR
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main advanced, skipping Changesets." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: changesets/action@v2
+        if: steps.head.outputs.current == 'true'
         id: changesets
         with:
           version-script: pnpm version:packages
@@ -39,6 +95,7 @@ jobs:
           create-github-releases: false
           push-git-tags: false
       - name: Summarize version PR
+        if: steps.head.outputs.current == 'true'
         env:
           PR: ${{ steps.changesets.outputs.pr-number }}
         run: |
@@ -49,95 +106,83 @@ jobs:
           fi
 
   release:
-    name: Check version and publish GitHub Release
-    if: github.ref == 'refs/heads/main'
+    name: Publish or verify GitHub Release
+    needs: [ci, source]
+    if: github.ref == 'refs/heads/main' && needs.source.outputs.version != ''
     runs-on: ubuntu-latest
-    concurrency: release-main
+    timeout-minutes: 15
+    concurrency: release-v${{ needs.source.outputs.version }}
     permissions:
       contents: write
     outputs:
-      version: ${{ steps.bump.outputs.version }}
-      sha256: ${{ steps.publish.outputs.sha256 }}
+      version: ${{ needs.source.outputs.version }}
+      commit: ${{ needs.source.outputs.commit }}
+      sha256: ${{ needs.ci.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      COMMIT: ${{ needs.source.outputs.commit }}
+      ORIGINAL: ${{ needs.source.outputs.original }}
+      SHA256: ${{ needs.ci.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
-      - name: Detect version bump
-        id: bump
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          version=$(jq -er .version package.json)
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            previous=$(git show "$BEFORE:package.json" | jq -er .version)
-            if [[ "$version" == "$previous" ]]; then
-              echo "Version $version is unchanged. Publishing starts when the version PR is merged." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
-          if git show-ref --verify --quiet "refs/tags/v$version"; then
-            echo "Tag v$version already exists. Skipping publication." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if ! node scripts/changelog.mjs has "$version"; then
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              echo "No release notes for $version. Merge the version PR before publishing." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "::error::Missing release notes for $version in CHANGELOG.md"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v6
-        if: steps.bump.outputs.version
-      - uses: actions/setup-node@v7
-        if: steps.bump.outputs.version
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Verify and package VSIX
-        if: steps.bump.outputs.version
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          git submodule update --init upstream/paseo
-          pnpm install --frozen-lockfile
-          pnpm lint
-          pnpm typecheck
-          pnpm test
-          pnpm ext:package --out "paseo-for-vscode-$VERSION.vsix"
-      - name: Generate release notes from the packaged Paseo version
-        if: steps.bump.outputs.version
-        shell: bash
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          notes="$RUNNER_TEMP/notes.md"
-          node scripts/changelog.mjs extract "$VERSION" > "$notes"
-          unzip -p "paseo-for-vscode-$VERSION.vsix" extension/dist/web/upstream.json |
-            jq -er --arg version "$VERSION" --slurpfile lock .paseo-release.json '
-              if .extensionVersion != $version or .channel != "stable" or .repository != "getpaseo/paseo"
-                or .tag != $lock[0].tag or .commit != $lock[0].commit
-              then error("Packaged Paseo metadata does not match the release")
-              else "\nExtension v\(.extensionVersion) · [Paseo Web \(.tag)](https://github.com/\(.repository)/releases/tag/\(.tag)) · [\(.commit[:8])](https://github.com/\(.repository)/commit/\(.commit)) · Stable"
-              end
-            ' >> "$notes"
-      - name: Publish VSIX to GitHub Releases
-        id: publish
-        if: steps.bump.outputs.version
+      - &gate
+          if: github.event_name == 'workflow_dispatch'
+          uses: actions/checkout@v7
+          with:
+            path: gate
+            ref: ${{ github.sha }}
+            sparse-checkout: |
+              scripts/release.mjs
+              scripts/changelog.mjs
+            sparse-checkout-cone-mode: false
+            persist-credentials: false
+      - *pnpm
+      - *node
+      - *install
+      - name: Check for an existing release
+        id: original
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.bump.outputs.version }}
+        run: node "$RELEASE_SCRIPT" inspect
+      - name: Require the tested artifact ID
+        if: steps.original.outputs.create == 'true'
+        env:
+          ARTIFACT_ID: ${{ needs.ci.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - name: Download the tested VSIX
+        if: steps.original.outputs.create == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.ci.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tested
+      - name: Verify the tested VSIX and generate release notes
+        if: steps.original.outputs.create == 'true'
         run: |
-          vsix="paseo-for-vscode-$VERSION.vsix"
-          echo "sha256=$(sha256sum "$vsix" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          vsix="$RUNNER_TEMP/tested/paseo-for-vscode-$VERSION.vsix"
+          echo "$SHA256  $vsix" | sha256sum --check
+          pnpm check:vsix "$vsix"
+          node "$RELEASE_SCRIPT" notes > "$RUNNER_TEMP/notes.md"
+      - name: Publish VSIX to GitHub Releases
+        if: steps.original.outputs.create == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          vsix="$RUNNER_TEMP/tested/paseo-for-vscode-$VERSION.vsix"
           gh release create "v$VERSION" "$vsix" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Confirm published commit and original digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RELEASE_SCRIPT" verify
 
   marketplace:
     name: Publish to VS Code Marketplace
+    concurrency: marketplace-v${{ needs.release.outputs.version }}
     needs: release
+    timeout-minutes: 15
     if: needs.release.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
@@ -149,7 +194,9 @@ jobs:
       - &checkout
           uses: actions/checkout@v7
           with:
+            ref: ${{ needs.release.outputs.commit }}
             persist-credentials: false
+      - *gate
       - *pnpm
       - *node
       - *install
@@ -158,21 +205,27 @@ jobs:
           env:
             GH_TOKEN: ${{ github.token }}
             VERSION: ${{ needs.release.outputs.version }}
+            COMMIT: ${{ needs.release.outputs.commit }}
             SHA256: ${{ needs.release.outputs.sha256 }}
           run: |
+            node "$RELEASE_SCRIPT" verify
             gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
             echo "$SHA256  $VSIX" | sha256sum --check
+            pnpm check:vsix "$VSIX"
       - run: pnpm ext:publish "$VSIX" --oidc --skip-duplicate
 
   open-vsx:
     name: Publish to Eclipse Open VSX
+    concurrency: open-vsx-v${{ needs.release.outputs.version }}
     needs: release
+    timeout-minutes: 15
     if: needs.release.outputs.version != ''
     runs-on: ubuntu-latest
     env:
       VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
     steps:
       - *checkout
+      - *gate
       - *pnpm
       - *node
       - *install

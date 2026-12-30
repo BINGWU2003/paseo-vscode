@@ -4,12 +4,18 @@ on:
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: Build and package even when the locked release is current
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   release:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.check.outputs.tag }}
@@ -18,25 +24,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Compare the latest stable Paseo release with the lock
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Verify the locked tag and compare the latest stable Paseo release
         id: check
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          locked=$(jq -er .tag .paseo-release.json)
-          tag=$(gh api repos/getpaseo/paseo/releases/latest --jq '.tag_name')
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          changed=false
-          if [[ "$tag" != "$locked" ]]; then
-            changed=true
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-          echo "Paseo — locked: $locked · latest stable: [$tag](https://github.com/getpaseo/paseo/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/upstream.mjs probe
 
   compatibility:
     needs: release
-    if: needs.release.outputs.changed == 'true'
+    if: needs.release.outputs.changed == 'true' || inputs.force
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -50,17 +49,22 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Switch to the detected release
+      - name: Switch to the detected release, check types, test and package
+        if: needs.release.outputs.changed == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: pnpm upstream:update --tag "$TAG"
+        run: pnpm upstream:update --tag "$TAG" --package
+      - name: Force a full check of the current pin
+        if: needs.release.outputs.changed == 'false'
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm ext:package
       - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm ext:package
       - uses: actions/upload-artifact@v7
         with:
-          name: paseo-for-vscode
+          name: paseo-for-vscode-upstream-${{ github.run_attempt }}
           path: '*.vsix'
           if-no-files-found: error
+          compression-level: 0
