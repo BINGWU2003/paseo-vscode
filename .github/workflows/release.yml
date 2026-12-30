@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Original version PR merge SHA for an existing Release
-        type: string
+        description: Full merge SHA of an already released Changesets PR (run from main)
         required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,8 +17,7 @@ env:
   RELEASE_SCRIPT: ${{ github.event_name == 'workflow_dispatch' && 'gate/scripts/release.mjs' || 'scripts/release.mjs' }}
 
 jobs:
-  source:
-    name: Verify the version PR
+  detect:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -26,68 +25,63 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      commit: ${{ steps.bump.outputs.commit }}
-      original: ${{ steps.bump.outputs.original }}
-      version: ${{ steps.bump.outputs.version }}
+      version: ${{ steps.detect.outputs.version }}
+      commit: ${{ steps.detect.outputs.commit }}
+      original: ${{ steps.detect.outputs.original }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '2' }}
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - id: bump
+          package-manager-cache: false
+      - id: detect
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
           RELEASE_COMMIT: ${{ inputs.commit }}
         run: node scripts/release.mjs detect
 
-  ci:
-    needs: source
+  checks:
+    needs: detect
     uses: ./.github/workflows/ci.yml
     with:
-      commit: ${{ needs.source.outputs.commit }}
-      original: ${{ needs.source.outputs.original }}
+      commit: ${{ needs.detect.outputs.commit }}
+      original: ${{ needs.detect.outputs.original }}
 
   version:
-    name: Create or update version PR
-    needs: [ci, source]
-    timeout-minutes: 15
-    if: github.event_name == 'push' && needs.source.outputs.version == ''
+    needs: [detect, checks]
+    if: github.event_name == 'push' && needs.detect.outputs.version == ''
     runs-on: ubuntu-latest
-    concurrency: changesets-main
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
+    concurrency: changesets-main
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - &pnpm
-          uses: pnpm/action-setup@v6
-      - &node
-          uses: actions/setup-node@v7
-          with:
-            node-version: 24
-            cache: pnpm
-      - &install
-          run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check main immediately before updating the PR
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check main immediately before updating the version PR
         id: head
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          if [[ "$head" == "$GITHUB_SHA" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "main advanced, skipping Changesets." >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: changesets/action@v2
-        if: steps.head.outputs.current == 'true'
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "sha=$current" >> "$GITHUB_OUTPUT"
+      - uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2
         id: changesets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        if: steps.head.outputs.sha == github.sha
         with:
           version-script: pnpm version:packages
           pr-title: 'chore: 发布新版本'
@@ -95,42 +89,41 @@ jobs:
           create-github-releases: false
           push-git-tags: false
       - name: Summarize version PR
-        if: steps.head.outputs.current == 'true'
+        if: steps.head.outputs.sha == github.sha
         env:
           PR: ${{ steps.changesets.outputs.pr-number }}
         run: |
           if [[ -n "$PR" ]]; then
-            echo "Version PR [#$PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR) is ready for review." >> "$GITHUB_STEP_SUMMARY"
+            echo "Version PR [#$PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "No pending version changes. Include a changeset with the next feature or fix." >> "$GITHUB_STEP_SUMMARY"
+            echo "No pending version changes." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   release:
-    name: Publish or verify GitHub Release
-    needs: [ci, source]
-    if: github.ref == 'refs/heads/main' && needs.source.outputs.version != ''
+    needs: [detect, checks]
+    if: github.ref == 'refs/heads/main' && needs.detect.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency: release-v${{ needs.source.outputs.version }}
+    concurrency: release-${{ needs.detect.outputs.version }}
     permissions:
       contents: write
     outputs:
-      version: ${{ needs.source.outputs.version }}
-      commit: ${{ needs.source.outputs.commit }}
-      sha256: ${{ needs.ci.outputs.sha256 }}
+      version: ${{ needs.detect.outputs.version }}
+      commit: ${{ needs.detect.outputs.commit }}
+      sha256: ${{ needs.checks.outputs.sha256 }}
     env:
-      VERSION: ${{ needs.source.outputs.version }}
-      COMMIT: ${{ needs.source.outputs.commit }}
-      ORIGINAL: ${{ needs.source.outputs.original }}
-      SHA256: ${{ needs.ci.outputs.sha256 }}
+      VERSION: ${{ needs.detect.outputs.version }}
+      COMMIT: ${{ needs.detect.outputs.commit }}
+      ORIGINAL: ${{ needs.detect.outputs.original }}
+      SHA256: ${{ needs.checks.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.source.outputs.commit }}
+          ref: ${{ needs.detect.outputs.commit }}
           persist-credentials: false
       - &gate
           if: github.event_name == 'workflow_dispatch'
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             path: gate
             ref: ${{ github.sha }}
@@ -139,9 +132,15 @@ jobs:
               scripts/changelog.mjs
             sparse-checkout-cone-mode: false
             persist-credentials: false
-      - *pnpm
-      - *node
-      - *install
+      - &pnpm
+          uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - &cached-node
+          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+          with:
+            node-version: 24
+            cache: pnpm
+      - &install
+          run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check for an existing release
         id: original
         env:
@@ -150,13 +149,13 @@ jobs:
       - name: Require the tested artifact ID
         if: steps.original.outputs.create == 'true'
         env:
-          ARTIFACT_ID: ${{ needs.ci.outputs.artifact-id }}
+          ARTIFACT_ID: ${{ needs.checks.outputs.artifact-id }}
         run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - name: Download the tested VSIX
         if: steps.original.outputs.create == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.ci.outputs.artifact-id }}
+          artifact-ids: ${{ needs.checks.outputs.artifact-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/tested
       - name: Verify the tested VSIX and generate release notes
@@ -177,10 +176,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node "$RELEASE_SCRIPT" verify
+      - name: Summarize verified release
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          COMMIT: ${{ needs.detect.outputs.commit }}
+          SHA256: ${{ needs.checks.outputs.sha256 }}
+        run: |
+          echo "[v$VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION) · $COMMIT" >> "$GITHUB_STEP_SUMMARY"
+          echo "VSIX SHA256: $SHA256" >> "$GITHUB_STEP_SUMMARY"
 
   marketplace:
     name: Publish to VS Code Marketplace
-    concurrency: marketplace-v${{ needs.release.outputs.version }}
+    concurrency: marketplace-${{ needs.release.outputs.version }}
     needs: release
     timeout-minutes: 15
     if: needs.release.outputs.version != ''
@@ -192,13 +199,13 @@ jobs:
       VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
     steps:
       - &checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             ref: ${{ needs.release.outputs.commit }}
             persist-credentials: false
       - *gate
       - *pnpm
-      - *node
+      - *cached-node
       - *install
       - &download
           name: Download and verify the GitHub Release asset
@@ -212,11 +219,11 @@ jobs:
             gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
             echo "$SHA256  $VSIX" | sha256sum --check
             pnpm check:vsix "$VSIX"
-      - run: pnpm ext:publish "$VSIX" --oidc --skip-duplicate
+      - run: pnpm exec vsce publish --packagePath "$VSIX" --oidc --skip-duplicate
 
   open-vsx:
-    name: Publish to Eclipse Open VSX
-    concurrency: open-vsx-v${{ needs.release.outputs.version }}
+    name: Publish to Open VSX
+    concurrency: open-vsx-${{ needs.release.outputs.version }}
     needs: release
     timeout-minutes: 15
     if: needs.release.outputs.version != ''
@@ -224,15 +231,24 @@ jobs:
     env:
       VSIX: paseo-for-vscode-${{ needs.release.outputs.version }}.vsix
     steps:
+      - name: Check publishing credentials
+        id: auth
+        env:
+          TOKEN: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [[ -n "$TOKEN" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::OVSX_PAT is not configured. Skipping publication."
+          fi
       - *checkout
       - *gate
       - *pnpm
-      - *node
+      - *cached-node
       - *install
       - *download
-      - name: Publish VSIX
+      - name: Publish VSIX to Open VSX
+        if: steps.auth.outputs.enabled
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: |
-          : "${OVSX_PAT:?Configure the OVSX_PAT repository secret}"
-          pnpm exec ovsx publish "$VSIX" --skip-duplicate
+        run: pnpm exec ovsx publish "$VSIX" --skip-duplicate

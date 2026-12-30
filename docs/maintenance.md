@@ -24,6 +24,8 @@
 | `pnpm lint:fix` | 在相同范围内应用 ESLint 可自动修复的改动，提交前用 `git diff` 核对 |
 | `pnpm typecheck` | 先执行 `typecheck:host`，再用 `typecheck:web` 检查真实 Expo 环境中的适配层和全部补丁目标 |
 | `pnpm setup:upstream` | 准备上游副本和依赖，跳过 Expo 导出 |
+| `pnpm verify` | 依次运行 lint、全部类型检查和单测 |
+| `pnpm verify:host` | 运行宿主类型检查、单测与宿主构建 |
 | `pnpm test:daemon` | 在临时主目录验证设备邀请、重连和撤销 |
 | `pnpm check:vsix [文件名]` | 校验 VSIX 元数据、依赖许可证、HTML 资源和打包范围 |
 | `pnpm test` | 运行 `test/` 下的 Vitest 单元测试 |
@@ -66,13 +68,13 @@ node scripts/build-web.mjs --prepare-only
 
 [CI](../.github/workflows/ci.yml) 在以 `main` 为目标的拉取请求上直接运行。同一 PR 有新提交时取消旧检查。推送到 `main` 时由 [Publish Extension](../.github/workflows/release.yml) 调用一次相同的 CI，结果在该次发布工作流中查看。手动运行 **CI** 只检查和打包，手动在 `main` 运行 **Publish Extension** 时输入原版本 PR 的完整合并 SHA，仅可补发已有正式 Release。
 
-- `extension`（`ubuntu-latest`）：安装锁定依赖，运行 `pnpm verify`（lint、类型检查和单测）与 `pnpm ext:package`，记录 VSIX 的 SHA-256。安装锁定版本的 CLI，解压该 VSIX，运行隔离的真实 Daemon 测试和 Xvfb 下的 VS Code 桌面测试。通过后上传成品包，返回产物 ID 和 SHA-256。
-- `cross-platform`（`windows-latest`、`macos-15-intel`）：执行 `pnpm install --frozen-lockfile`、`pnpm typecheck:host`、`pnpm test` 与 `pnpm build:host`，验证跨平台路径、符号链接与打包逻辑。
-- 每周一北京时间 12:31 在 `macos-15`（ARM64）单独运行相同的宿主检查，使用仓库锁定的子模块。定时任务不打包。
+- `linux`（`ubuntu-latest`）：安装锁定依赖，运行 `pnpm verify`（lint、类型检查和单测）与 `pnpm ext:package`，记录 VSIX 的 SHA-256。安装锁定版本的 CLI，解压该 VSIX，运行隔离的真实 Daemon 测试和 Xvfb 下的 VS Code 桌面测试。通过后上传成品包，返回产物 ID 和 SHA-256。
+- `check`（`windows-latest`、`macos-15-intel`）：执行 `pnpm install --frozen-lockfile`、`pnpm verify:host`（宿主类型检查、单测和宿主构建），验证跨平台路径、符号链接与打包逻辑。
+- 每周一北京时间 12:31 在 `macos-15`（ARM64）单独运行相同的宿主检查，使用仓库锁定的子模块。定时任务不打包。普通 CI 和上游检查的 VSIX 产物保留 7 天。外部 Actions 固定到提交 SHA，Dependabot 每周分组检查更新。
 
 ### 上游兼容性检查
 
-[Upstream compatibility](../.github/workflows/upstream.yml) 每天北京时间 13:17（UTC 05:17）运行，也可在 Actions 页面手动触发。运行摘要会显示 `.paseo-release.json` 锁定的版本和 GitHub 上最新的正式版。
+[Upstream compatibility](../.github/workflows/upstream.yml) 每天北京时间 13:17（UTC 05:17）运行，也可在 Actions 页面手动指定正式版 `tag`。运行摘要会显示 `.paseo-release.json` 锁定的版本和选中的正式版。
 
 先检查 Git 子模块指针和锁定标签的远程提交（带注释标签取解引用后的提交）。标签缺失、移动或查询失败均中止。版本相同时跳过构建，手动勾选 `force` 可对相同锁定版本运行类型检查、单测、打包与 lint。版本不同时，工作流在临时 Linux 运行器上执行 `pnpm upstream:update --tag "$TAG" --package`。升级脚本运行类型检查和单测，最后用 `pnpm ext:package` 完成构建和打包校验。工作流再运行 lint，通过后上传 VSIX。工作流仅持有 `contents: read` 权限，不会提交更改或创建 PR。仓库更新锁定版本前，每次运行都会重新验证与锁定版本不同的正式版。
 
@@ -182,11 +184,11 @@ pnpm changeset
 
 #### 3. 自动打包与发布
 
-普通推送版本未变时跳过发布。版本变动时，`source` 要求当前提交恰好是同仓库 `changeset-release/main` → `main` 已合并 PR 的合并提交。手动补发也要通过相同检查，并确认输入的提交属于 `main` 历史。扩展标识须保持一致，稳定版本须相对第一父提交严格递增，递归检查 `.changeset/`（含 `pre/`），不能遗留变更集，更新日志首个版本须匹配并有正文。锁定提交还须与子模块指针一致。
+普通推送版本未变时跳过发布。版本变动时，`detect` 要求当前提交恰好是同仓库 `changeset-release/main` → `main` 已合并 PR 的合并提交。手动补发也要通过相同检查，并确认输入的提交属于 `main` 历史。扩展标识须保持一致，稳定版本须相对第一父提交严格递增，递归检查 `.changeset/`（含 `pre/`），不能遗留变更集，更新日志首个版本须匹配并有正文。锁定提交还须与子模块指针一致。
 
 1. `release` 按版本串行执行。首次发布仅在标签和 Release 都不存在时，按产物 ID 下载本次 Linux 桌测使用的 VSIX，核对 SHA-256 并运行 `pnpm check:vsix`，包括包内扩展版本、`getpaseo/paseo`、`stable`、锁定标签和提交。
 2. 创建指向合并提交的正式 Release，上传该包，在说明中记录上游信息、合并提交和 SHA-256。核对标签实际指向、Release 目标、说明和 GitHub 返回的资产摘要后才开放市场任务。
-3. `marketplace` 与 `open-vsx` 各自按版本串行，两个市场并行复核正式 Release，下载原包，校验摘要及包内容，使用 `--skip-duplicate` 发布。仅 Marketplace 可使用 OIDC。缺少 `OVSX_PAT` 会使 Open VSX 任务失败，补齐后重试。
+3. `marketplace` 与 `open-vsx` 各自按版本串行，两个市场并行复核正式 Release，下载原包，校验摘要及包内容，使用 `--skip-duplicate` 发布。仅 Marketplace 可使用 OIDC。未配置 `OVSX_PAT` 时会提示并跳过 Open VSX 发布。
 
 例如，扩展 `0.3.4` 使用 Paseo `v0.22.4` 构建时，发布说明中会显示以下上游信息：
 

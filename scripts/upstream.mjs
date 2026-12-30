@@ -59,7 +59,7 @@ async function main() {
   console.log(`Paseo: ${release.tag} -> ${tag}`)
   if (command === 'probe') {
     appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nchanged=${tag !== release.tag}\n`)
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Paseo — locked: ${release.tag} (${release.commit}) · latest stable: [${tag}](https://github.com/getpaseo/paseo/releases/tag/${tag})\n`)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Paseo — locked: ${release.tag} (${release.commit}) · selected: [${tag}](https://github.com/getpaseo/paseo/releases/tag/${tag})\n`)
     return
   }
   if (command === 'check' || args.includes('--check') || tag === release.tag)
@@ -70,6 +70,7 @@ async function main() {
   const commit = git('rev-parse', 'FETCH_HEAD^{commit}')
   if (`v${JSON.parse(git('show', `${commit}:package.json`)).version}` !== tag)
     throw new Error('Unexpected package version')
+  delete process.env.GITHUB_TOKEN
   upgrade(git, release, { tag, commit }, { packageVsix: args.includes('--package') })
   console.log('Verified Paseo upgrade. Review the submodule, release lock and README changes.')
 }
