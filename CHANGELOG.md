@@ -1,5 +1,11 @@
 # paseo-for-vscode
 
+## 0.5.2
+
+### Patch Changes
+
+- [#32](https://github.com/BINGWU2003/paseo-vscode/pull/32) [`c0ff316`](https://github.com/BINGWU2003/paseo-vscode/commit/c0ff316ab08c95730bb3bdc201064474fa394754) Thanks [@BINGWU2003](https://github.com/BINGWU2003)! - 将内置 Paseo Web 升级到 v0.23.2。本次同步不会更新工作区主机上单独安装的 Paseo Daemon。
+
 ## 0.5.1
 
 ### Patch Changes
